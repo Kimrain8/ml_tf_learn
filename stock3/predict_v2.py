@@ -4,9 +4,9 @@ import glob
 import numpy as np
 import pandas as pd
 import torch
-from config import OUT_DIR
-from models_v2 import LightweightFusionV2
-from features_v2 import TAB_COLS  # 借用特征名列表
+from stock3.config import OUT_DIR
+from stock3.models_v2 import LightweightFusionV2
+from stock3.features_v2 import TAB_COLS  # 借用特征名列表
 
 def get_latest_model(prefix, ext):
     """自动查找最新模型，或允许手动覆盖"""

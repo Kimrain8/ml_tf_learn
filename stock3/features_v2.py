@@ -3,7 +3,7 @@ import os
 import numpy as np
 import pandas as pd
 import scipy.stats as stats
-from config import OUT_DIR
+from stock3.config import OUT_DIR
 
 # 个股时序特征 (11维)
 SEQ_COLS = ["pct_chg", "amplitude", "log_volume", "log_amount", "turnover",

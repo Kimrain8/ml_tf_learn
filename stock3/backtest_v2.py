@@ -3,8 +3,8 @@ import os
 import numpy as np
 import pandas as pd
 import torch
-from config import OUT_DIR
-from models_v2 import LightweightFusionV2
+from stock3.config import OUT_DIR
+from stock3.models_v2 import LightweightFusionV2
 
 def run_backtest_v2(select_ratio=0.05):
     dev = torch.device("cpu")

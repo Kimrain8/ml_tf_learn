@@ -4,8 +4,8 @@ import glob
 import numpy as np
 import pandas as pd
 import lightgbm as lgb
-from config import OUT_DIR
-from features_v2 import TAB_COLS
+from stock3.config import OUT_DIR
+from stock3.features_v2 import TAB_COLS
 
 def get_latest_lgb_model():
     model_dir = os.path.join(OUT_DIR, "m3_features_v2")

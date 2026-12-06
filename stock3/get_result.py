@@ -63,10 +63,11 @@ def get_result(dd=None,topn=100,debug_flag=False):
     df['symbol'] = df['symbol'].astype(str).str.zfill(6)
     df2['symbol'] = df2['symbol'].astype(str).str.zfill(6)
     df3 = df.merge(df2,on = ['symbol'],how='inner')
+
     rst = df3[(df3['rank_x'] < topn) & (df3['rank_y'] < topn)]
 
-    # p = f"D:/pyprj/cv2/data/top{topn}_{dd}.xlsx"
-    # rst.to_excel(p)
+    p = f"D:/pyprj/cv2/data/top{topn}_{dd}.xlsx"
+    rst.to_excel(p)
     if debug_flag == True:
         embed()
     return rst

@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import lightgbm as lgb
 from scipy.stats import spearmanr
-from config import OUT_DIR
-from features_v2 import TAB_COLS
+from stock3.config import OUT_DIR
+from stock3.features_v2 import TAB_COLS
 
 def run_lgb():
     print("=" * 60)

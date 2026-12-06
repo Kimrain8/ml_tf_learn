@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
 import lightgbm as lgb
-from config import OUT_DIR
+from stock3.config import OUT_DIR
 
 def run_baselines():
     print("=" * 60)

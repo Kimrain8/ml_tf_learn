@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from IPython import embed
-
+"""直接使用transformer"""
 
 # 3. 通用训练函数
 def train_model(model, x_train, y_train, epochs=500, lr=1e-4, mask_fn=None):

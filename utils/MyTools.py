@@ -1382,19 +1382,19 @@ class MyTools:
     @staticmethod
     def myVectorProject(arr, B=None):
         """
-        计算A向量投影到B向量,如果B为空，那么就是arr的第一列向量投影到第二列向量
+        计算B向量投影到arr向量(或者矩阵),如果B为空, 那么就是arr的第二列向量投影到第一列向量
         参数
         ----------
         arr : ndarray, DataFrame, Tensor, list, tuple
             输入数据。
-            - 当 B 为 None 时，arr 必须是形状 (N, 2) 的二维数组，两列分别作为两个向量。
-            - 当 B 不为 None 时，arr 可以是形状 (N,) 或 (N,1) 的一维向量，与 B 形状一致。
+            - 当 B 为 None 时, arr 必须是形状 (N, 2) 的二维数组，两列分别作为两个向量。
+            - 当 B 不为 None 时, arr 可以是形状 (N,) 或 (N,1) 的一维向量，与 B 形状一致。
         B : 可选，默认 None
-            第二个向量。若提供，则arr投影到B；arr 和 B 必须形状相同且为一维。
+            第二个向量。若提供, 则arr投影到B; arr 和 B 必须形状相同且为一维。
     
         返回
         -------
-        向量 ：和B向量方向完全一致
+        向量 : 和B向量方向完全一致
         """
         # ---------- 辅助：将输入转换为 numpy 数组 ----------
         def to_numpy(data):
@@ -1413,21 +1413,30 @@ class MyTools:
         arr_np = to_numpy(arr)
         # 确保是浮点型
         arr_np = arr_np.astype(np.float64)
-    
-        # ---------- 处理 B ----------
-        if B is not None:
+        arr_np = arr_np.squeeze()
+        if B is not None: 
             B_np = to_numpy(B)
             B_np = B_np.astype(np.float64)
-            # 确保 arr 和 B 都是一维（或可 squeeze 为一维）
-            arr_np = arr_np.squeeze()
             B_np = B_np.squeeze()
+    
+        # ---------- 处理 B ----------
+
+        if B is not None and len(arr_np.shape) >= 2:
+            w,*_ = np.linalg.lstsq(arr_np,B_np)
+            return arr_np@w
+        elif B is not None and len(arr_np.shape) == 1:
+            # 确保 arr 和 B 都是一维（或可 squeeze 为一维）
             if arr_np.ndim != 1 or B_np.ndim != 1:
                 raise ValueError("当 B 不为 None 时，arr 和 B 必须为一维向量或可压扁为一维")
             if arr_np.shape != B_np.shape:
                 raise ValueError("arr 和 B 的形状必须相同")
-            v1 = arr_np
-            v2 = B_np
-        else:
+
+            r = np.dot(arr_np,B_np)
+            if np.abs(r) < 1e-9:
+                return np.zeros(len(arr_np))
+            else:
+                return (r * arr_np)/np.dot(arr_np,arr_np)
+        elif B is None and len(arr_np.shape) == 2:
             # B 为 None，计算 arr 的两个列向量
             if arr_np.ndim != 2:
                 raise ValueError("当 B 为 None 时，arr 必须是二维数组")
@@ -1435,12 +1444,13 @@ class MyTools:
                 raise ValueError("当 B 为 None 时，arr 必须有两列（形状 (N, 2)）")
             v1 = arr_np[:, 0]
             v2 = arr_np[:, 1]
+            r = np.dot(v1,v2)
+            if np.abs(r) < 1e-9:
+                return np.zeros(len(v1))
+            else:
+                return (r * v1)/np.dot(v1,v1)
     
-        r = np.dot(v1,v2)
-        if np.abs(r) < 1e-9:
-            return np.zeros(len(v1))
-        else:
-            return (r * v2)/np.dot(v2,v2)
+        
     
     @staticmethod
     def myVectorArea(arr, B=None):
@@ -1515,7 +1525,7 @@ class MyTools:
     @staticmethod
     def myVRotation3D(axs, point, angle=np.pi/2):
         """
-        在三维空间中绕指定轴向量旋转一个点/向量。
+        在三维空间中绕指定轴向量旋转一个点/向量,罗德里格旋转公式。
     
         参数
         ----------

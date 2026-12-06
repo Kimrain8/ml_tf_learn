@@ -19,9 +19,152 @@ from IPython import embed
 from utils.MyTools import MyTools as mt
 # print(matplotlib.get_backend())
 
+def _normalize(A):
+    """
+    将输入统一转为 Python 结构，并识别维度。
+    返回:
+        (is_2d, data)
+        - is_2d=False: data 是一维 list
+        - is_2d=True : data 是 N×2 的 list[list]
+    """
+    # ---------- torch.Tensor ----------
+    try:
+        import torch
+        if isinstance(A, torch.Tensor):
+            arr = A.detach().cpu()
+            if arr.dim() == 2:
+                if arr.shape[1] == 1:
+                    return False, arr.ravel().tolist()
+                if arr.shape[1] == 2:
+                    return True, arr.tolist()
+                raise ValueError("二维 Tensor 必须是 N×1 或 N×2")
+            if arr.dim() != 1:
+                raise ValueError("Tensor 必须是一维或二维")
+            return False, arr.tolist()
+    except ImportError:
+        pass
+
+    # ---------- numpy.ndarray ----------
+    try:
+        import numpy as np
+        if isinstance(A, np.ndarray):
+            if A.ndim == 2:
+                if A.shape[1] == 1:
+                    return False, A.ravel().tolist()
+                if A.shape[1] == 2:
+                    return True, A.tolist()
+                raise ValueError("二维 ndarray 必须是 N×1 或 N×2")
+            if A.ndim != 1:
+                raise ValueError("ndarray 必须是一维或二维")
+            return False, A.tolist()
+    except ImportError:
+        pass
+
+    # ---------- pandas.DataFrame ----------
+    try:
+        import pandas as pd
+        if isinstance(A, pd.DataFrame):
+            if A.shape[1] == 1:
+                return False, A.iloc[:, 0].tolist()
+            if A.shape[1] == 2:
+                return True, A.values.tolist()
+            raise ValueError("DataFrame 必须是 1 列或 2 列")
+    except ImportError:
+        pass
+
+    # ---------- range / list / tuple ----------
+    if isinstance(A, range):
+        return False, list(A)
+
+    data = list(A)
+    if data and isinstance(data[0], (list, tuple)):
+        if all(isinstance(r, (list, tuple)) and len(r) == 1 for r in data):
+            return False, [r[0] for r in data]
+        if all(isinstance(r, (list, tuple)) and len(r) == 2 for r in data):
+            return True, [list(r) for r in data]
+        raise ValueError("二维 list 必须是 N×1 或 N×2")
+
+    return False, data
+
+def calc_avg(A, N):
+    """
+    计算移动平均数 / 移动加权归一化
+
+    参数:
+        A:
+            - 一维: ndarray / Tensor / DataFrame / range / list / tuple
+              计算方式: 每个窗口的算术平均值
+            - 二维 (N×2): 每行 (v, w)，计算方式:
+                sum(A[i-N+1:i+1, 0] * A[i-N+1:i+1, 1])
+                -------------------------------------------
+                  || A[i-N+1:i+1, 0] ||_2
+              即分子为加权滑动和，分母为第 1 列窗口的 L2 模长。
+        N: 窗口大小（正整数）
+
+    返回:
+        list: 长度与输入相同，前 N-1 个为 None
+
+    示例:
+        >>> calc_avg([1,2,3,4,5,6,7,8,9], 3)
+        [None, None, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+
+        >>> calc_avg([[1,2],[3,4],[5,6],[7,8]], 2)
+        [None, 4.427188724235731, 7.203..., 9.998...]
+    """
+    # ---------- 参数校验 ----------
+    if not isinstance(N, int) or isinstance(N, bool) or N < 1:
+        raise ValueError("N 必须是正整数")
+
+    is_2d, data = _normalize(A)
+    n = len(data)
+    if n == 0:
+        return []
+    if N > n:
+        return [None] * n
+
+    result = [None] * (N - 1)
+
+    if is_2d:
+        # ===== 二维: num / sqrt(sq) =====
+        # num = Σ v*w,  sq = Σ v²  (v=第1列, w=第2列)
+        num = 0.0
+        sq = 0.0
+        for r in data[:N]:
+            v, w = r[0], r[1]
+            num += v * w
+            sq += v * v
+        result.append(_safe_div(num, sq))
+
+        for i in range(N, n):
+            ov, ow = data[i - N]
+            nv, nw = data[i]
+            num += nv * nw - ov * ow
+            sq += nv * nv - ov * ov        # 平方和也能 O(1) 滑动
+            result.append(_safe_div(num, sq))
+    else:
+        # ===== 一维: 移动平均 =====
+        w = sum(data[:N])
+        result.append(w / N)
+        for i in range(N, n):
+            w += data[i] - data[i - N]
+            result.append(w / N)
+
+    return result
+
+def _safe_div(num, sq):
+    """
+    计算 num / sqrt(sq)，处理 sq <= 0 及浮点误差导致的微小负值。
+    """
+    if sq <= 0.0:
+        # 模长为 0：分母无意义。约定返回 nan（比抛异常/返回 0 更易被识别）
+        return float("nan")
+    return num / math.sqrt(sq)
+
+
 """使用分段线性回归, 模拟曲线方程"""
 
 class LinearSimCurve():
+    """分段线性回归"""
     def __init__(self,x,y):
         self.x = x
         self.y = y
@@ -180,20 +323,49 @@ class LinearSimCurve():
         }
 
 def seriesAngles():
+    """x不断增加长度后, 和y的角度"""
     x = np.linspace(-np.pi,10*np.pi,700)
     y = np.sin(x)
 
-    angles = [0]
-    angles2 = [0]
-    for i in range(2,len(x)+1):
+    angles = []
+    angles2 = []
+    x_angles = []
+    y_angles = []
+    start = 4
+    for i in range(start,len(x)+1):
+        x_angles.append(x[i-1])
+        y_angles.append(y[i-1])
         angles.append(mt.myVectorAngle(x[:i],y[:i]))
-        angles2.append(mt.myVectorAngle(np.ones_like(x)[:i],y[:i])) 
-
-    arr = np.column_stack((x,y,angles,angles2))
-
-    df = pd.DataFrame(arr,columns=['x','y','angles','angle2'])
+        angles2.append(mt.myVectorAngle(np.ones_like(x)[:i],y[:i]))
     # embed()
-    df.to_pickle("tmp_20261110.pkl")
+    # y_rel = calc_avg(np.column_stack((x,y)),30 )
+    # y_rel5 = calc_avg(np.column_stack((x,y)),60 )
+    # y_rel6 = calc_avg(np.column_stack((x,y)),90 )
+    # y_rel7 = calc_avg(np.column_stack((x,y)),120 )
+    # y_rel8 = calc_avg(np.column_stack((x,y)),140 )
+    # y_rel9 = calc_avg(np.column_stack((x,y)),150 )
+    
+    y_rel = calc_avg(y,20 )
+    y_rel5 = calc_avg(y,40 )
+    y_rel6 = calc_avg(y,60 )
+    y_rel7 = calc_avg(y,80 )
+    y_rel8 = calc_avg(y,140 )
+    y_rel9 = calc_avg(y,150 )
+    
+    
+    arr = np.column_stack((x_angles,y_angles,angles,angles2,y_rel[len(y_rel) - len(angles2):],
+                           y_rel5[len(y_rel5) - len(angles2):],y_rel6[len(y_rel6) - len(angles2):],
+                           y_rel7[len(y_rel7) - len(angles2):],y_rel8[len(y_rel8) - len(angles2):],
+                           y_rel9[len(y_rel9) - len(angles2):]))
+    
+
+    df = pd.DataFrame(arr,columns=['x','y','angles','angle2','y_rel','y_rel5','y_rel6','y_rel7','y_rel8','y_rel9'])
+    df.replace(np.nan,None,inplace=True)
+    df['cnt'] = range(start,len(x)+1)
+    
+    
+    # embed()
+    df.to_pickle("sinAngle_20261127_01.pkl")
 
 def seriesAngles2():
     """当向量不断延申，对应的角度变化：[[sin(x),1],[sin(x),1]] -> [[sin(x),1],[sin(x),1],[sin(x),1]]"""
@@ -218,7 +390,37 @@ def seriesAngles2():
     df = pd.DataFrame(rst,columns=['angle1','angle2','angle3'])
     df['cnt'] = range(len(df))
     # embed()
-    df.to_pickle("tmp_20261115.pkl")
+    df.to_pickle("tmp_20261127_02.pkl")
+
+
+
+def test_matspace():
+    x = np.linspace(0,7,50,endpoint=True)
+    y = np.sin(x)
+    x = np.column_stack((x,np.ones_like(x) ))
+    angle_xy = mt.myVectorAngle(x[:,0],y)
+    angle_x_xproj = mt.myVectorAngle(mt.myVectorProject(x,B=y),y)
+    print(f"x和y的角度: {angle_xy},y和y投影的角度: {angle_x_xproj}")
+    print("原始线性回归",np.linalg.lstsq(x,y))
+    y1 = mt.myVrotaion(x[:,0],y,np.pi*1/180) #只要向目标旋转一点点角度，那么就可以很好的的回归出结果
+    Q0,R0 = np.linalg.qr(np.column_stack((x,y1)) ) #原始的qr分解
+    w0,rsd0 ,*_ = np.linalg.lstsq(Q0,y)
+    
+    
+    
+    #现在新增加一个点: (0.3,1)
+    y1 = mt.myVrotaion(x[:,0],np.sin(x[:,0]*2),np.pi*10/180)
+    # y1 = np.sin(x[:,0]*(1/10.0))
+    # embed()
+    x = np.column_stack((x,y1))
+    
+    w,rsd,*_ = np.linalg.lstsq(x,y)
+    print(w,rsd)
+    fig,axs = plt.subplots(2,1)
+    axs[0].scatter(x=x[:,0],y=x@w)
+    axs[1].scatter(x=x[:,0],y=y1)
+    plt.show()
+    embed()
 
 
 if __name__ == "__main__":
@@ -239,10 +441,12 @@ if __name__ == "__main__":
     # for f in out["segments"]:
     #     print(f"  [{f['start']:>2},{f['end']:>2}] 点数={f['n_points']:>2} "
     #         f"角度={f['angle_deg']:.2f}°")
-    
-    seriesAngles2()
+    seriesAngles()
+    # seriesAngles2()
+    # test_matspace()
     
     # embed()
+    pass
     
 
 

@@ -6,8 +6,8 @@ import torch
 import torch.nn as nn
 from torch.utils.data import TensorDataset, DataLoader
 from scipy.stats import spearmanr
-from config import OUT_DIR
-from models_v2 import LightweightFusionV2
+from stock3.config import OUT_DIR
+from stock3.models_v2 import LightweightFusionV2
 
 def set_seed(seed=42):
     random.seed(seed)
