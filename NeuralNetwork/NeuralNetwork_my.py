@@ -5,7 +5,7 @@ from IPython import embed
 # from sklearn import datasets
 iris = load_iris()
 
-class MyNNet():
+class MySinNet():
     def __init__(self,dim_in,list_num_hidden,list_act_funs,list_de_act_funs,lossFunc,deLossFunc,tfOneHot=False):
         self.layers = {}
         self.tfOneHot = tfOneHot
@@ -28,6 +28,15 @@ class MyNNet():
     def de_relu(z,h):
         z[z <= 0] = 0
         z[z > 0] = 1.0
+        return z
+    @staticmethod
+    def sincos(z):
+        h = np.column_stack((np.sin(z),np.cos(z) ))
+        return h
+    @staticmethod
+    def de_sincos(z,h):
+        t = h.shape[-1]//2
+        z = np.column_stack(( h[:,t:],-h[:,:t]))
         return z
     @staticmethod
     def no_active(z):
@@ -126,7 +135,10 @@ class MyNNet():
                 layer["w"]= 0.01*np.random.randn(dim_in,list_num_hidden[i])  # 用relu 激活函数
             else:
                 # layer["w"]= 0.2*np.random.randn(list_num_hidden[i-1],list_num_hidden[i])-0.1 # 用sigmoid激活函数
-                layer["w"]= 0.01*np.random.randn(list_num_hidden[i-1],list_num_hidden[i]) # 用relu 激活函数
+                if self.layers[i-1]['act_fun'].__name__ == 'sincos':
+                    layer["w"]= 0.01*np.random.randn(list_num_hidden[i-1]*2,list_num_hidden[i]) 
+                else:
+                    layer["w"]= 0.01*np.random.randn(list_num_hidden[i-1],list_num_hidden[i]) # 用relu 激活函数
             
             # 定义每一层的偏置
             layer["b"] = 0.1*np.ones([1,list_num_hidden[i]])
@@ -145,13 +157,11 @@ class MyNNet():
         arr = np.asarray(list(self.layers.keys()))
         arr = np.sort(arr)
         for i,v in enumerate(arr):
-            layer = self.layers[i]
+            layer = self.layers[v]
             if i == 0:
                 inputs = datas
                 z = np.dot(inputs,layer["w"]) + layer["b"]
                 h = layer['act_fun'](z)
-                # input_layers.append(inputs)
-                # input_acfun.append(z)
                 if laynames is not None:
                     if laynames == 'all' or (v in laynames):
                         midValue[v] = {'netIn':inputs,'actIn':z}
@@ -159,8 +169,6 @@ class MyNNet():
                 inputs = h
                 z = np.dot(inputs,layer["w"])+ layer["b"]
                 h = layer['act_fun'](z)
-                # input_layers.append(inputs)
-                # input_acfun.append(z)
                 if laynames is not None:
                     if laynames == 'all' or (v in laynames):
                         midValue[v] = {'netIn':inputs,'actIn':z}
@@ -173,7 +181,6 @@ class MyNNet():
         N,D = np.shape(datas)
         # 进行前馈操作
         output,midIn = self.fead_forward(datas,laynames='all')
-        # output = self.fead_forward(datas)
         # 计算 loss
         loss = self.lossFunc(output,labs)
         #从后向前计算
@@ -192,6 +199,10 @@ class MyNNet():
                 z = midIn[v]['actIn']  
                 # print(layers[index]["de_act_fun"](z,h)[1])
                 delta = np.dot(delta,self.layers[v+1]["w"].T)*self.layers[v]["de_act_fun"](z,h)
+                if self.layers[v]['act_fun'].__name__ == 'sincos':
+                    t = delta.shape[1]
+                    delta = 0.5*delta[:,:t//2]+0.5*delta[:,t//2:]
+                    
             deltas.insert(0,delta)
         
         # 利用误差 对每一层的权重进行修成
@@ -207,7 +218,7 @@ class MyNNet():
     def train(self,data_train,labs_train,epoch=500,batchSize=10):
         N,dim_in = np.shape(data_train)
         if self.tfOneHot == True and labs_train.ndim <= 1:
-            lab_train_onehot = MyNNet.tfOneHot(labs_train)
+            lab_train_onehot = MySinNet.tfOneHot(labs_train)
         else:
             lab_train_onehot = labs_train
         # 准备 bulid_net
@@ -216,8 +227,8 @@ class MyNNet():
         # list_de_act_funs= [de_relu,de_relu,de_no_active] #[de_relu,de_relu,de_relu,de_relu,de_no_active]    #[de_relu,de_relu,de_no_active] de_sigmoid
         
         # 定义损失函数
-        # loss_fun = MyNNet.loss_L2 #loss_CE
-        # de_loss_fun = MyNNet.de_loss_L2 #de_loss_CE
+        # loss_fun = MySinNet.loss_L2 #loss_CE
+        # de_loss_fun = MySinNet.de_loss_L2 #de_loss_CE
         # _ = self.bulid_net(dim_in,list_num_hidden,list_act_funs,list_de_act_funs,lossFunc=loss_fun,deLossFunc=de_loss_fun)
         
         
@@ -245,8 +256,6 @@ class MyNNet():
             elif i%100 == 0 and self.tfOneHot == False:
                 print(f"epoch {i}: loss: {loss}")
         return loss_sum
-            # error = self.test_accuracy(data_train,lab_train_onehot,layers)
-            # print("epoch %d  error  %.2f%%  loss_all %.2f"%(i,error*100,loss_sum))
 
 
 def sigmod(z):
@@ -450,7 +459,7 @@ def load_dataset_iris_my(file_data,N_train):
     lab_test_onehot = labs_onehot[index_test]
 
     return data_train,lab_train_onehot,data_test,lab_test_onehot,dic_index2str
-    
+
 
 if __name__=="__main__":
     file_data = "D:/pyprj/cv2/mydata/iris.data"
@@ -464,12 +473,12 @@ if __name__=="__main__":
     
     # 定义网络结构
     list_num_hidden=[8,16,3]
-    list_act_funs = [relu,relu,no_active] #[relu,relu,relu,relu,no_active]   #[relu,relu,no_active]  sigmod
-    list_de_act_funs= [de_relu,de_relu,de_no_active] #[de_relu,de_relu,de_relu,de_relu,de_no_active]    #[de_relu,de_relu,de_no_active] de_sigmoid
+    list_act_funs = [MySinNet.relu,MySinNet.sincos,MySinNet.no_active] #[relu,relu,relu,relu,no_active]   #[relu,relu,no_active]  sigmod
+    list_de_act_funs= [MySinNet.de_relu,MySinNet.de_sincos,MySinNet.de_no_active] #[de_relu,de_relu,de_relu,de_relu,de_no_active]    #[de_relu,de_relu,de_no_active] de_sigmoid
     
-    model = MyNNet(dim_in=dim_in,list_num_hidden=list_num_hidden,list_act_funs=list_act_funs,
-                    list_de_act_funs=list_de_act_funs,lossFunc=MyNNet.loss_L2,deLossFunc=MyNNet.de_loss_L2,tfOneHot=True)
-    _ = model.train(data_train=data_train,labs_train=lab_train_onehot)
+    model = MySinNet(dim_in=dim_in,list_num_hidden=list_num_hidden,list_act_funs=list_act_funs,
+                    list_de_act_funs=list_de_act_funs,lossFunc=MySinNet.loss_L2,deLossFunc=MySinNet.de_loss_L2,tfOneHot=True)
+    # _ = model.train(data_train=data_train,labs_train=lab_train_onehot)
     embed()
     
     # 定义损失函数

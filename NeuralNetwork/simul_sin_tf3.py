@@ -9,7 +9,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import math
 from IPython import embed
-from utils.MyTf import RegHook
+from utils.MyTf import RegHook, MySinNet
 """三个实验: 1, 使用对角线mask 拟合sin(x); 2, 外推预测能力； 3, 使用时序进行预测"""
 
 # 保证结果可复现
@@ -555,12 +555,9 @@ class SinModel_Seq(nn.Module):
         return self.output_proj(x_out[:, -1:, :]).squeeze(-1)
 
 
-# 我自己的sin模拟类
-
-    
-
 
 class MyFit():
+    """全部使用二次项进行拟合, 根据最大值或最小值进行分段, 每段都使用二次项拟合"""
     def __init__(self,y,x=None,rsd=1e-6):
         if x is None:
             x = np.asarray(range(len(y)))
@@ -684,6 +681,7 @@ class MyFit():
                             label=self.rst[i]['nm'])
             _ = axs.scatter(x=self.rst[i]['x'],y=self.rst[i]['y'],label=f"{self.rst[i]['nm']}ori")
         plt.show()
+
 def my_fit_biploy(x,y,target = 1e-6):
     def _biploy_ext_value(a, b, c):
         """根据二次多项式 y = a*x^2 + b*x + c 的系数，求极值，以及对应的 x。"""
@@ -804,12 +802,34 @@ def plot_all(dd):
 df = pd.read_pickle("D:/pyprj/cv2/NeuralNetwork/sinAngle_20261127_02.pkl")
 t = pd.to_numeric(df['x'], errors='coerce').values
 y_seq = pd.to_numeric(df['angles'], errors='coerce').values
-rst = my_fit_biploy(x=t,y=y_seq)
-plot_all(rst)
+# rst = my_fit_biploy(x=t,y=y_seq)
+# plot_all(rst)
 
-mfit = MyFit(y_seq,x=t)
-mfit.train()
+
+# mfit = MyFit(y_seq,x=t)
+# mfit.train()
+list_num_hidden=[4,8,1]
+list_act_funs = [MySinNet.sincos,MySinNet.sincos,MySinNet.no_active]
+list_de_act_funs = [MySinNet.de_sincos,MySinNet.de_sincos,MySinNet.de_no_active]
+lossFunc = MySinNet.loss_L2
+deLossFunc = MySinNet.de_loss_L2
+
+y_seq = y_seq[t<9.5]
+t = t[t<9.5]
+
+model = MySinNet(dim_in=1,list_num_hidden=list_num_hidden,list_act_funs=list_act_funs,
+                 list_de_act_funs=list_de_act_funs,lossFunc=lossFunc,deLossFunc=deLossFunc) #,dimInFunc={0:[lambda x:x**2]}
+model.train(data_train=t.reshape(-1,1),labs_train=y_seq.reshape(-1,1),batchSize=100,epoch=10)
+
+
+y_hat,mid =  model.fead_forward(t.reshape(-1,1),laynames=[2])
+
+fig,axs = plt.subplots(1,1)
+sca1 = axs.scatter(x=t,y=y_seq)
+sca2 = axs.scatter(x=t,y=y_hat)
+plt.show()
 embed()
+
 
 
 

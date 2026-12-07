@@ -9,6 +9,9 @@ iframe_figures/
 venv/
 .venv/
 .env
+*.pkl
+*.xlsx
+*.csv
 *.log
 *.lock
 *.state.json

@@ -539,6 +539,7 @@ class LinearSimCurve():
         }
 
 class MyNNet():
+    """自定义神经网络, init中构建了网络"""
     def __init__(self,dim_in,list_num_hidden,list_act_funs,list_de_act_funs,lossFunc,deLossFunc,tfOneHot=False):
         self.layers = {}
         self.tfOneHot = tfOneHot
@@ -781,6 +782,405 @@ class MyNNet():
             # error = self.test_accuracy(data_train,lab_train_onehot,layers)
             # print("epoch %d  error  %.2f%%  loss_all %.2f"%(i,error*100,loss_sum))
 
+class MySinNet():
+    """使用三角函数作为激活函数, 注意原始的X和 原始的Y都是N*M的矩阵"""
+    def __init__(self,dim_in,list_num_hidden,list_act_funs,list_de_act_funs,lossFunc,deLossFunc,tfOneHot=False,dimInFunc=None):
+        """dim_in: 原始输入数据的维度(列数); list_num_hidden: 数组,每层的维度(列数); 
+        list_act_funs: 数组,每层的激活函数; list_de_act_funs: 数组,每层的激活函数返向函数; 
+        lossFunc: 损失函数; deLossFunc: 损失函数的返向函数
+        tfOneHot: 是否要对Y进行onehot处理; dimInFunc: 字典, 格式: {列:[函数]}, 把原始数据按函数增加多列"""
+        self.layers = {}
+        self.tfOneHot = tfOneHot
+        self.lossFunc = lossFunc
+        self.deLossFunc = deLossFunc
+        self.dimInFunc = dimInFunc
+        self.list_num_hidden = list_num_hidden
+        _ = self.bulid_net(dim_in=dim_in,list_num_hidden=list_num_hidden,list_act_funs=list_act_funs,
+                           list_de_act_funs=list_de_act_funs)
+        
+    @staticmethod
+    def sigmod(z):
+        h = 1./(1+np.exp(-z))
+        return h
+    @staticmethod
+    def de_sigmoid(z,h):
+        return h*(1-h)
+    @staticmethod
+    def relu(z):
+        h = np.maximum(z, 0)
+        return h
+    @staticmethod
+    def de_relu(z,h):
+        z[z <= 0] = 0
+        z[z > 0] = 1.0
+        return z
+    @staticmethod
+    def sincos(z):
+        h = np.column_stack((np.sin(z),np.cos(z) ))
+        return h
+    @staticmethod
+    def de_sincos(z,h):
+        t = h.shape[-1]//2
+        z = np.column_stack(( h[:,t:],-h[:,:t]))
+        return z
+    @staticmethod
+    def no_active(z):
+        h = z
+        return h
+    @staticmethod
+    def de_no_active(z,h):
+        return np.ones(h.shape)
+    @staticmethod
+    def loss_L2(o,lab):
+        diff = lab-o
+        sqrDiff = diff ** 2
+        return 0.5*np.sum(sqrDiff)
+    @staticmethod
+    def de_loss_L2(o,lab):
+        return o-lab
+    @staticmethod
+    def loss_CE(o,lab):    
+        p = np.exp(o)/np.sum(np.exp(o),axis=1,keepdims=True)
+        loss_ce = np.sum(-lab*np.log(p))
+        return loss_ce
+    @staticmethod
+    def de_loss_CE(o,lab):
+        p = np.exp(o)/np.sum(np.exp(o),axis=1,keepdims=True)
+        return p-lab
+    @staticmethod
+    def tfOneHot(x):
+        """
+        将一维类别数据转换为 one-hot 编码。
+        参数: x : list / tuple / 1-D numpy.ndarray / pandas.Series
+        返回: np.ndarray, shape=(len(x), n_categories), dtype=int
+        """
+        # 1. 统一转成一维 values
+        if isinstance(x, pd.Series):
+            values = x.tolist()
+        elif isinstance(x, np.ndarray):
+            if x.ndim != 1:
+                raise ValueError("x 必须是一维数组")
+            values = x.tolist()
+        else:
+            values = list(x)
+        uniValues = np.unique(values)
+        # 2. 检查空值
+        # for i, v in enumerate(values):
+        i = np.where(np.isnan(uniValues))
+        if len(np.array(i).ravel()) >= 1:
+            raise ValueError(f"转onehot的数据中存在空值")
+
+        # 3. 输入的数据长度为0
+        if len(values) == 0: return np.asarray([])
+
+        # 4. 判断是否全部为数值型
+        all_numeric = isinstance(uniValues, (np.integer, np.floating))
+        # all_numeric = all(_is_numeric(v) for v in values)
+
+        # 5. 得到排序后的唯一类别
+        # uniValues = set(values)
+
+        if all_numeric:
+            # 数值型：按数值升序
+            categories = sorted(uniValues)
+        else:
+            # 非数值型：按字典序；若混合类型不可比较，用 str 兜底
+            try:
+                categories = sorted(uniValues)
+            except TypeError:
+                categories = sorted(uniValues, key=lambda v: str(v))
+
+        # 6. 建立类别到列索引的映射
+        category_to_index = {c: i for i, c in enumerate(categories)}
+
+        # 7. 生成 one-hot 矩阵
+        out = np.zeros((len(values), len(categories)), dtype=int)
+        for row, v in enumerate(values):
+            out[row, category_to_index[v]] = 1
+        return out
+    def inputProcess(self,x):
+        """对输入数据进行函数化处理, x: 原始的输入数据; delOri: 表示是否删除原数据(不能删除元数据)"""
+        for i,v in self.dimInFunc.items():
+            t = x[:,i]
+            # if delOri == True:
+            #     mask = np.ones(x.shape[1], dtype=bool)
+            #     mask[i] = False
+            for j in v:
+                x = np.column_stack((x,j(t)))
+        return x
+    def test_category_acc(self,datas,labs_true):
+        """测试模型精度: 正确数/总数"""
+        output = self.fead_forward(datas)
+        lab_det = np.argmax(output,axis=1)
+        labs_true = np.argmax(labs_true,axis=1) 
+        N_error = np.where(np.abs(labs_true-lab_det)>0)[0].shape[0]
+    
+        error_rate = N_error/np.shape(datas)[0]
+        return error_rate
+    def bulid_net(self,dim_in,list_num_hidden,list_act_funs,list_de_act_funs):
+        """构建整个网络到layers中
+        dim_in: 输入数据的维度(列数); list_num_hidden: 数组,每一层的神经元个数;
+        list_act_funs: 数组, 每一层的激活函数; list_de_act_funs: 数组，每一层激活函数的返向传播函数
+        返回: 网络层数"""
+        # 逐层的进行网络构建
+        if self.dimInFunc is not None:
+            for k,v in self.dimInFunc.items():
+                dim_in = dim_in + len(v)
+        for i in range(len(list_num_hidden)):
+            layer = {}
+            # 定义每一层的权重
+            if i ==0:
+                # layer["w"]= 0.2*np.random.randn(dim_in,list_num_hidden[i])-0.1 # 用sigmoid激活函数
+                layer["w"]= 0.01*np.random.rand(dim_in,list_num_hidden[i])  # 用relu 激活函数
+            else:
+                # layer["w"]= 0.2*np.random.randn(list_num_hidden[i-1],list_num_hidden[i])-0.1 # 用sigmoid激活函数
+                if self.layers[i-1]['act_fun'].__name__ == 'sincos':
+                    layer["w"]= 0.01*np.random.rand(list_num_hidden[i-1]*2,list_num_hidden[i]) 
+                else:
+                    layer["w"]= 0.01*np.random.randn(list_num_hidden[i-1],list_num_hidden[i]) # 用relu 激活函数
+            
+            # 定义每一层的偏置
+            layer["b"] = 0.1*np.ones([1,list_num_hidden[i]])
+            layer["act_fun"]= list_act_funs[i]
+            layer["de_act_fun"]= list_de_act_funs[i]
+            # layers.append(layer)
+            self.layers[i] = layer
+        return len(self.layers.keys())
+    def fead_forward(self,datas,laynames=None):
+        """前向传播, 返回最后结果和对应层的输入(是字典)
+        datas:第一层的输入; laynames: 数组,需要返回输入的中间层的序号(all,表示返回所有层)"""
+        if self.dimInFunc is not None:
+            datas = self.inputProcess(datas)
+        midValue = {} #中间层的所有输入。
+        
+        arr = np.asarray(list(self.layers.keys()))
+        arr = np.sort(arr)
+        for i,v in enumerate(arr):
+            layer = self.layers[v]
+            if i == 0:
+                inputs = datas
+                z = np.dot(inputs,layer["w"]) + layer["b"]
+                h = layer['act_fun'](z)
+                if laynames is not None:
+                    if laynames == 'all' or (v in laynames):
+                        midValue[v] = {'netIn':inputs,'actIn':z}
+            else:
+                inputs = h
+                z = np.dot(inputs,layer["w"])+ layer["b"]
+                h = layer['act_fun'](z)
+                if laynames is not None:
+                    if laynames == 'all' or (v in laynames):
+                        midValue[v] = {'netIn':inputs,'actIn':z}
+        return h,midValue
+    def back_boardcast(self,datas,labs,alpha=0.01):
+        """返向传播, 计算损失, 梯度, 更新参数
+        datas: 输入的x; labs: 输入的y; alpha: 更新步长系数
+        返回: 上次前向传播的loss
+        """
+        N,D = np.shape(datas)
+        # 进行前馈操作
+        output,midIn = self.fead_forward(datas,laynames='all') #datas可能已经更改
+        # 计算 loss
+        loss = self.lossFunc(output,labs)
+        #从后向前计算
+        deltas0 = self.deLossFunc(output,labs)
+        # 从后向前计算误差
+        deltas =[]
+        arr = np.asarray(list(self.layers.keys()))
+        arr = np.sort(arr)[::-1]
+        for i,v in enumerate(arr):
+            if i ==0:
+                h = output
+                z = midIn[v]['actIn']  
+                delta = deltas0*self.layers[v]["de_act_fun"](z,h)
+            else:
+                h = midIn[v+1]['netIn']
+                z = midIn[v]['actIn']  
+                # print(layers[index]["de_act_fun"](z,h)[1])
+                delta = np.dot(delta,self.layers[v+1]["w"].T)*self.layers[v]["de_act_fun"](z,h)
+                if self.layers[v]['act_fun'].__name__ == 'sincos':
+                    t = delta.shape[1]
+                    delta = 0.5*delta[:,:t//2]+0.5*delta[:,t//2:]
+                    
+            deltas.insert(0,delta)
+        
+        # 利用误差 对每一层的权重进行修成
+        arr = np.asarray(list(self.layers.keys()))
+        for i,v in enumerate(arr):
+            # 计算 dw 与 db
+            dw = np.dot(midIn[v]['netIn'].T,deltas[v])
+            db = np.sum(deltas[v],axis=0,keepdims=True)
+            # 梯度下降
+            self.layers[v]["w"] = self.layers[v]["w"] - alpha*dw
+            self.layers[v]["b"] = self.layers[v]["b"] - alpha*db
+        return loss,output
+    def train(self,data_train,labs_train,epoch=500,batchSize=10):
+        N,dim_in = np.shape(data_train)
+        if self.tfOneHot == True and labs_train.ndim <= 1:
+            lab_train_onehot = MySinNet.tfOneHot(labs_train)
+        else:
+            lab_train_onehot = labs_train
+        # 准备 bulid_net
+        # list_num_hidden=[4,4,3]
+        # list_act_funs = [relu,relu,no_active] #[relu,relu,relu,relu,no_active]   #[relu,relu,no_active]  sigmod
+        # list_de_act_funs= [de_relu,de_relu,de_no_active] #[de_relu,de_relu,de_relu,de_relu,de_no_active]    #[de_relu,de_relu,de_no_active] de_sigmoid
+        
+        # 定义损失函数
+        # loss_fun = MySinNet.loss_L2 #loss_CE
+        # de_loss_fun = MySinNet.de_loss_L2 #de_loss_CE
+        # _ = self.bulid_net(dim_in,list_num_hidden,list_act_funs,list_de_act_funs,lossFunc=loss_fun,deLossFunc=de_loss_fun)
+        
+        
+        # 进行训练
+        # n_epoch = 200
+        # batchsize =4
+        N_batch = N//batchSize if N % batchSize == 0 else N//batchSize + 1
+        for i in range(epoch):
+            # 数据打乱
+            rand_index  = np.random.permutation(N).tolist()
+            # 每个batch 更新一下weight
+            loss_sum =0
+            for j in range(N_batch):
+                index = rand_index[j*batchSize:(j+1)*batchSize]
+                batch_datas = data_train[index]
+                batch_labs = lab_train_onehot[index]
+                loss,output = self.back_boardcast(batch_datas,batch_labs,alpha=0.01)
+                loss_sum = loss_sum+loss
+                
+            if self.tfOneHot == True and i%100 == 0:
+                output,_ = self.fead_forward(datas=data_train)
+                y_hat = np.argmax(output,axis=1)
+                y = np.argmax(labs_train,axis=1)
+                print(f"epoch {i}: loss: {loss}, accuracy: {np.sum(y_hat==y)}")
+            elif i%100 == 0 and self.tfOneHot == False:
+                print(f"epoch {i}: loss: {loss}")
+        return loss_sum
+
+class MyFit():
+    """全部使用二次项进行拟合, 根据最大值或最小值进行分段, 每段都使用二次项拟合"""
+    def __init__(self,y,x=None,rsd=1e-6):
+        if x is None:
+            x = np.asarray(range(len(y)))
+        else:
+            x = MyFit._to_numpy(x)
+        y = MyFit._to_numpy(y)
+        self.rst = {"0":{"x":x,"y":y,"nm":"0","sn":np.asarray(range(len(y)))}}
+        self.rsd = rsd
+    
+    @staticmethod
+    def _to_numpy(A, force_float: bool = False) -> np.ndarray:
+        if isinstance(A, torch.Tensor):
+            arr = A.detach().cpu().numpy()
+        elif isinstance(A, (pd.DataFrame, pd.Series)):
+            arr = A.to_numpy()
+        elif hasattr(A, "numpy"):
+            arr = A.numpy()
+        else:
+            arr = np.asarray(A)
+        # 遇到 object 尝试转为数值
+        if arr.dtype.kind == "O":
+            try:
+                arr = arr.astype(np.float64)
+            except (ValueError, TypeError) as e:
+                raise TypeError(
+                    f"Object dtype cannot be cast to numeric. "
+                    f"Original type: {type(A)}, object array content sample: {arr[:5]}"
+                ) from e
+        if force_float:
+            arr = arr.astype(np.float64, casting="safe")
+        return arr
+    @staticmethod
+    def _biploy_ext_value(a, b, c):
+        """根据二次多项式 y = a*x^2 + b*x + c 的系数, 求极值以及对应的 x """
+        if a == 0:
+            return None
+            # raise ValueError("a 不能为 0，否则不是二次函数")
+        x_ext = -b / (2 * a)
+        y_ext = a * x_ext**2 + b * x_ext + c
+        # 也可以写成：y_ext = np.polyval([a, b, c], x_ext)
+        if a > 0:
+            return x_ext, y_ext, None
+        else:
+            return x_ext, None, y_ext
+    @staticmethod
+    def _find_ext_x(y,x=None,w = None,sn = None):
+        """功能: 找到拟合后的极值对应的本组内的序号,以便于对y进行split
+        返回值: 
+        x_ext_sn_ori: 拟合后极值y对应x 在原始数组中的位置
+        x_ext_sn: 拟合后极值y对应x 在当前数组中的位置(序号)
+        x_sn_ext: 最靠近拟合后的极值y, 对应真实的x值
+        x_ext: 拟合函数极值对应的x拟合值: -b/2a
+        """
+        if x is None: x = np.asarray(range(len(y)))
+        if sn is None : sn = np.asarray(range(len(y)))
+        # if len(y) < 7: 应该在调用它的函数中判断 是否还需要进行拆分
+        #     return None,None,None
+        if w is None:
+            w,r,*_ = np.linalg.lstsq(np.column_stack((x*x,x,np.ones_like(x) )),y )
+        x_ext,y_min,y_max = MyFit._biploy_ext_value(*w)
+        y_hat = np.column_stack((x*x,x,np.ones_like(x) ))@w
+        if y_min is None : y_ext = y[np.argmax(y_hat)]; x_ext_sn = np.argmax(y_hat)
+        if y_max is None : y_ext = y[np.argmin(y_hat)]; x_ext_sn = np.argmin(y_hat)
+        
+        if x_ext_sn + 1 < len(y) and x_ext_sn > 0:
+            x_sn_ext = x[x_ext_sn - 1] if abs(x[x_ext_sn + 1] - x_ext) > abs(x[x_ext_sn - 1] - x_ext) else x[x_ext_sn + 1]
+        elif x_ext_sn == 0:
+            x_sn_ext = x[1]
+        elif x_ext_sn + 1 == len(y):
+            x_sn_ext = x[x_ext_sn - 1]
+        
+        return sn[x_ext_sn],x_ext_sn,x_sn_ext,x_ext
+    def _split_x(self,nm):
+        """dd是一个字典, 包含有x, y, nm, sn。
+        功能: 根据y的长度和二次拟合的误差对数据进行拆分, 如果不能拆分，那么就补充系数和残差 
+        """
+        w,r,*_ = np.linalg.lstsq(np.column_stack((self.rst[nm]['x']**2,self.rst[nm]['x'],np.ones_like(self.rst[nm]['x']))),
+                                 self.rst[nm]['y'] )
+        self.rst[nm]['w'] = w
+        self.rst[nm]['r'] = r
+        if r <= self.rsd or len(self.rst[nm]['y'])<10:
+            return None
+
+        x_ext_sn_ori,x_ext_sn,x_sn_ext,x_ext = MyFit._find_ext_x(y=self.rst[nm]['y'],x=self.rst[nm]['x'],sn=self.rst[nm]['sn'],w=w)
+        if len(self.rst[nm]['y']) - x_ext_sn < 11 or x_ext_sn < 10:
+            return None
+        rst2 = self.rst.pop(nm)
+        
+        self.rst[f"{rst2['nm']}0"] = {"x":rst2['x'][:x_ext_sn+1],
+                                "y":rst2['y'][:x_ext_sn+1],
+                                "sn":rst2['sn'][:x_ext_sn+1],
+                                "nm":f"{rst2['nm']}0"}
+        self.rst[f"{rst2['nm']}1"] = {"x":rst2['x'][x_ext_sn:],
+                                "y":rst2['y'][x_ext_sn:],
+                                "sn":rst2['sn'][x_ext_sn:],
+                                "nm":f"{rst2['nm']}1"}
+        return [f"{rst2['nm']}0",f"{rst2['nm']}1"]
+    
+    def train(self):
+        arr = []
+        arr2 = self._split_x("0")
+        if arr2 is not None:
+            arr2.extend(arr)
+        arr = arr2
+        while len(arr)>=1 :
+            nm = arr[0]
+            arr = arr[1:]
+
+            arr2 = self._split_x(nm=nm )
+            if arr2 is not None:
+                arr2.extend(arr)
+                arr = arr2
+        return len(self.rst.keys())
+    def plot_all(self):
+        x = []
+        y = []
+        fig,axs = plt.subplots(1,1)
+        for i in self.rst.keys():
+            _ = axs.scatter(x=self.rst[i]['x'],y=np.column_stack((self.rst[i]['x']**2,self.rst[i]['x'],
+                                                                  np.ones_like(self.rst[i]['x']) ))@self.rst[i]['w'] ,
+                            label=self.rst[i]['nm'])
+            _ = axs.scatter(x=self.rst[i]['x'],y=self.rst[i]['y'],label=f"{self.rst[i]['nm']}ori")
+        plt.show()
 
 
 if __name__ == "__main__":
