@@ -5,6 +5,8 @@ from IPython import embed
 # from sklearn import datasets
 iris = load_iris()
 
+# 把手写神经网络改写成类的方式
+
 class MySinNet():
     def __init__(self,dim_in,list_num_hidden,list_act_funs,list_de_act_funs,lossFunc,deLossFunc,tfOneHot=False):
         self.layers = {}

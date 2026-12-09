@@ -441,7 +441,7 @@ if __name__ == "__main__":
     # for f in out["segments"]:
     #     print(f"  [{f['start']:>2},{f['end']:>2}] 点数={f['n_points']:>2} "
     #         f"角度={f['angle_deg']:.2f}°")
-    seriesAngles()
+    # seriesAngles()
     # seriesAngles2()
     # test_matspace()
     

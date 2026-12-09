@@ -9,7 +9,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import math
 from IPython import embed
-from utils.MyTf import RegHook, MySinNet
+from utils.MyTf import RegHook, MySinNet, MyFit
 """三个实验: 1, 使用对角线mask 拟合sin(x); 2, 外推预测能力； 3, 使用时序进行预测"""
 
 # 保证结果可复现
@@ -64,7 +64,7 @@ def train_model(model, x_train, y_train, epochs=500, lr=1e-3, mask_fn=None):
             print(f"Epoch {epoch+1:3d} | Loss: {loss.item():.6f}")
     return model
 
-# 3. 定义对角线 Mask
+# 3. 定义各种类型的Mask
 def get_diag_mask(L, dev):
     mask = torch.full((L, L), float('-inf'), device=dev)
     mask.fill_diagonal_(0.0)
@@ -101,11 +101,9 @@ def _to_numpy(A):
     if hasattr(A, "numpy"):                 # 某些类 numpy 兼容
         return A.numpy()
     return np.asarray(A, dtype=float)
-def poly_simulate(A, coeffs=None, *, func=np.sin, degree=11,
-                  x_range=None, method="chebyshev"):
-    """
-    用多项式模拟任意个点：给定 x 数组 A，输出 y = P(x)。
-
+def poly_simulate(A, coeffs=None, *, func=np.sin, degree=11,x_range=None, method="chebyshev"):
+    """ 根据 系数coeffs 形成多项式, 然后根据这个多项式计算P(A)
+    用多项式模拟任意个点：给定 x 数组 A, 输出 y = P(x)。
     参数:
         A        : array-like / tensor / range / list，任意 shape、任意长度
         coeffs   : 可选。若给出多项式系数，直接用该多项式求值（忽略 func/degree）
@@ -153,8 +151,7 @@ def poly_simulate(A, coeffs=None, *, func=np.sin, degree=11,
 
     return y.reshape(shape)
 def fit_polynomial(A, B=None, degree=None, *, return_coeffs=False):
-    """
-    用已知点拟合多项式，返回 Polynomial 对象。
+    """ 用已知点拟合多项式，返回 Polynomial 对象 和系数。在practise3 中使用。
     参数:
         A     : x 数组；或 (N, 2) 点集（此时 B=None，每行 (x, y)）
         B     : y 数组
@@ -216,7 +213,6 @@ def fit_polynomial(A, B=None, degree=None, *, return_coeffs=False):
         coeffs = P.convert().coef
         return P, coeffs
     return P
-
 
 
 #获取注意力权重信息
@@ -319,7 +315,7 @@ def attn_stats(attn, layer_name=None):
     # 对 key 维加权平均
     mean_dist = (w * dist).sum(-1)                    # [B,H,L]
     return mean_dist.mean(0)                          # [H]
-# 整个模型的shape信息
+# 获取整个模型的shape信息
 def _main_shape(v):
     """取"主"shape：tensor → shape；tuple/list → 第 0 个的 shape。"""
     if isinstance(v, torch.Tensor):
@@ -556,132 +552,6 @@ class SinModel_Seq(nn.Module):
 
 
 
-class MyFit():
-    """全部使用二次项进行拟合, 根据最大值或最小值进行分段, 每段都使用二次项拟合"""
-    def __init__(self,y,x=None,rsd=1e-6):
-        if x is None:
-            x = np.asarray(range(len(y)))
-        else:
-            x = MyFit._to_numpy(x)
-        y = MyFit._to_numpy(y)
-        self.rst = {"0":{"x":x,"y":y,"nm":"0","sn":np.asarray(range(len(y)))}}
-        self.rsd = rsd
-    
-    @staticmethod
-    def _to_numpy(A, force_float: bool = False) -> np.ndarray:
-        if isinstance(A, torch.Tensor):
-            arr = A.detach().cpu().numpy()
-        elif isinstance(A, (pd.DataFrame, pd.Series)):
-            arr = A.to_numpy()
-        elif hasattr(A, "numpy"):
-            arr = A.numpy()
-        else:
-            arr = np.asarray(A)
-        # 遇到 object 尝试转为数值
-        if arr.dtype.kind == "O":
-            try:
-                arr = arr.astype(np.float64)
-            except (ValueError, TypeError) as e:
-                raise TypeError(
-                    f"Object dtype cannot be cast to numeric. "
-                    f"Original type: {type(A)}, object array content sample: {arr[:5]}"
-                ) from e
-        if force_float:
-            arr = arr.astype(np.float64, casting="safe")
-        return arr
-    @staticmethod
-    def _biploy_ext_value(a, b, c):
-        """根据二次多项式 y = a*x^2 + b*x + c 的系数, 求极值以及对应的 x """
-        if a == 0:
-            return None
-            # raise ValueError("a 不能为 0，否则不是二次函数")
-        x_ext = -b / (2 * a)
-        y_ext = a * x_ext**2 + b * x_ext + c
-        # 也可以写成：y_ext = np.polyval([a, b, c], x_ext)
-        if a > 0:
-            return x_ext, y_ext, None
-        else:
-            return x_ext, None, y_ext
-    @staticmethod
-    def _find_ext_x(y,x=None,w = None,sn = None):
-        """功能: 找到拟合后的极值对应的本组内的序号,以便于对y进行split
-        返回值: 
-        x_ext_sn_ori: 拟合后极值y对应x 在原始数组中的位置
-        x_ext_sn: 拟合后极值y对应x 在当前数组中的位置(序号)
-        x_sn_ext: 最靠近拟合后的极值y, 对应真实的x值
-        x_ext: 拟合函数极值对应的x拟合值: -b/2a
-        """
-        if x is None: x = np.asarray(range(len(y)))
-        if sn is None : sn = np.asarray(range(len(y)))
-        # if len(y) < 7: 应该在调用它的函数中判断 是否还需要进行拆分
-        #     return None,None,None
-        if w is None:
-            w,r,*_ = np.linalg.lstsq(np.column_stack((x*x,x,np.ones_like(x) )),y )
-        x_ext,y_min,y_max = MyFit._biploy_ext_value(*w)
-        y_hat = np.column_stack((x*x,x,np.ones_like(x) ))@w
-        if y_min is None : y_ext = y[np.argmax(y_hat)]; x_ext_sn = np.argmax(y_hat)
-        if y_max is None : y_ext = y[np.argmin(y_hat)]; x_ext_sn = np.argmin(y_hat)
-        
-        if x_ext_sn + 1 < len(y) and x_ext_sn > 0:
-            x_sn_ext = x[x_ext_sn - 1] if abs(x[x_ext_sn + 1] - x_ext) > abs(x[x_ext_sn - 1] - x_ext) else x[x_ext_sn + 1]
-        elif x_ext_sn == 0:
-            x_sn_ext = x[1]
-        elif x_ext_sn + 1 == len(y):
-            x_sn_ext = x[x_ext_sn - 1]
-        
-        return sn[x_ext_sn],x_ext_sn,x_sn_ext,x_ext
-    def _split_x(self,nm):
-        """dd是一个字典, 包含有x, y, nm, sn。
-        功能: 根据y的长度和二次拟合的误差对数据进行拆分, 如果不能拆分，那么就补充系数和残差 
-        """
-        w,r,*_ = np.linalg.lstsq(np.column_stack((self.rst[nm]['x']**2,self.rst[nm]['x'],np.ones_like(self.rst[nm]['x']))),
-                                 self.rst[nm]['y'] )
-        self.rst[nm]['w'] = w
-        self.rst[nm]['r'] = r
-        if r <= self.rsd or len(self.rst[nm]['y'])<10:
-            return None
-
-        x_ext_sn_ori,x_ext_sn,x_sn_ext,x_ext = MyFit._find_ext_x(y=self.rst[nm]['y'],x=self.rst[nm]['x'],sn=self.rst[nm]['sn'],w=w)
-        if len(self.rst[nm]['y']) - x_ext_sn < 11 or x_ext_sn < 10:
-            return None
-        rst2 = self.rst.pop(nm)
-        
-        self.rst[f"{rst2['nm']}0"] = {"x":rst2['x'][:x_ext_sn+1],
-                                "y":rst2['y'][:x_ext_sn+1],
-                                "sn":rst2['sn'][:x_ext_sn+1],
-                                "nm":f"{rst2['nm']}0"}
-        self.rst[f"{rst2['nm']}1"] = {"x":rst2['x'][x_ext_sn:],
-                                "y":rst2['y'][x_ext_sn:],
-                                "sn":rst2['sn'][x_ext_sn:],
-                                "nm":f"{rst2['nm']}1"}
-        return [f"{rst2['nm']}0",f"{rst2['nm']}1"]
-    
-    def train(self):
-        arr = []
-        arr2 = self._split_x("0")
-        if arr2 is not None:
-            arr2.extend(arr)
-        arr = arr2
-        while len(arr)>=1 :
-            nm = arr[0]
-            arr = arr[1:]
-
-            arr2 = self._split_x(nm=nm )
-            if arr2 is not None:
-                arr2.extend(arr)
-                arr = arr2
-        return len(self.rst.keys())
-    def plot_all(self):
-        x = []
-        y = []
-        fig,axs = plt.subplots(1,1)
-        for i in self.rst.keys():
-            _ = axs.scatter(x=self.rst[i]['x'],y=np.column_stack((self.rst[i]['x']**2,self.rst[i]['x'],
-                                                                  np.ones_like(self.rst[i]['x']) ))@self.rst[i]['w'] ,
-                            label=self.rst[i]['nm'])
-            _ = axs.scatter(x=self.rst[i]['x'],y=self.rst[i]['y'],label=f"{self.rst[i]['nm']}ori")
-        plt.show()
-
 def my_fit_biploy(x,y,target = 1e-6):
     def _biploy_ext_value(a, b, c):
         """根据二次多项式 y = a*x^2 + b*x + c 的系数，求极值，以及对应的 x。"""
@@ -806,33 +676,67 @@ y_seq = pd.to_numeric(df['angles'], errors='coerce').values
 # plot_all(rst)
 
 
-# mfit = MyFit(y_seq,x=t)
-# mfit.train()
-list_num_hidden=[4,8,1]
-list_act_funs = [MySinNet.sincos,MySinNet.sincos,MySinNet.no_active]
-list_de_act_funs = [MySinNet.de_sincos,MySinNet.de_sincos,MySinNet.de_no_active]
+mfit = MyFit(y_seq,x=t)
+mfit.train()
+mfit.plot_all()
+embed()
+
+#下面是使用 自定义神经网络
+list_num_hidden=[4,1]
+list_act_funs = [MySinNet.mycos,MySinNet.no_active]
+list_de_act_funs = [MySinNet.de_mycos,MySinNet.de_no_active]
 lossFunc = MySinNet.loss_L2
 deLossFunc = MySinNet.de_loss_L2
 
 y_seq = y_seq[t<9.5]
 t = t[t<9.5]
+#把x初始化和手工的一样:
+tt = t - t[0] + 0.4378904534502466
 
 model = MySinNet(dim_in=1,list_num_hidden=list_num_hidden,list_act_funs=list_act_funs,
                  list_de_act_funs=list_de_act_funs,lossFunc=lossFunc,deLossFunc=deLossFunc) #,dimInFunc={0:[lambda x:x**2]}
-model.train(data_train=t.reshape(-1,1),labs_train=y_seq.reshape(-1,1),batchSize=100,epoch=10)
+model.train(data_train=tt.reshape(-1,1),labs_train=y_seq.reshape(-1,1),batchSize=100,epoch=200)
 
 
-y_hat,mid =  model.fead_forward(t.reshape(-1,1),laynames=[2])
+y_hat,mid =  model.fead_forward(tt.reshape(-1,1),laynames='all')
 
 fig,axs = plt.subplots(1,1)
 sca1 = axs.scatter(x=t,y=y_seq)
 sca2 = axs.scatter(x=t,y=y_hat)
 plt.show()
+
+# 下面是直接使用人眼直接判断出对应的周期T，然后直接画出T/2对应的cos函数
+T = (t[-1] - t[0])*2
+t1 = np.cos((2*np.pi/T)*(t - t[0] + 0.4378904534502466) )
+arr = np.column_stack((t1,np.ones_like(t1)))
+w1,r,*_ = np.linalg.lstsq(arr,y_seq)
+print(f"误差均方差: {np.mean(np.abs(y_seq - arr@w1)**2 )}")
+
+fig,axs = plt.subplots(1,1)
+sca1 = axs.scatter(x=t,y=y_seq,label="ori")
+sca2 = axs.scatter(x=t,y=arr@w1,label="pred")
+axs.legend()
+plt.show()
 embed()
 
-
-
-
+#下面直接修改模型中的参数，看结果是否能很大的优化
+# w1 对一个的值：[12.01579914, 84.67315883]
+# 那么需要把model第0层其中第一个的w改为12.01579914，b改为84.67315883
+model.layers[0]['w'][0,0] = 1.1553719008264463
+model.layers[0]['b'][0,0] = 0
+model.layers[1]['w'][0,0] = 12.01579914
+model.layers[1]['b'][0,0] = 84.67315883
+t2 = tt.reshape(-1,1)@model.layers[0]['w']+model.layers[0]['b']
+t3 = np.cos(t2)
+w2,r2,*_ = np.linalg.lstsq(np.column_stack((t3,np.ones(len(t3)) )),y_seq)
+w2[0] = 12.01579914
+w2[4] = 84.67315883
+fig,axs = plt.subplots(1,1)
+sca1 = axs.scatter(x=t,y=y_seq,label="ori")
+# sca2 = axs.scatter(x=t,y=t3[:,0],label="pred1")
+sca2 = axs.scatter(x=t,y=np.column_stack((t3,np.ones(len(t3)) ))@w2,label="pred2")
+axs.legend()
+plt.show()
 
 
 
@@ -851,21 +755,6 @@ def practise3():
     y_seq = pd.to_numeric(df['angles'], errors='coerce').values
 
     P = fit_polynomial(A=t,B=y_seq,degree=2)
-
-    #下面代码是看升维后，和没有升维之间的差异
-    t11 = t[:5]
-    t12 = np.ones_like(t11)
-    y1 = y_seq[:5]
-    arr1 = np.column_stack((t11,t12,y1))
-    Q1,R1 = np.linalg.qr(arr1)
-    S1,sigma1,Vt1 = np.linalg.svd(arr1[:,:2])
-    t21 = t[:6]
-    t22 = np.ones_like(t21)
-    y2 = y_seq[:6]
-    arr2 = np.column_stack((t21,t22,y2))
-    Q2,R2 = np.linalg.qr(arr2)
-    S2,sigma2,Vt2 = np.linalg.svd(arr2[:,:2])
-    embed()
     
     t = torch.tensor(t, dtype=torch.float32)
     y_seq = torch.tensor(y_seq, dtype=torch.float32)
@@ -923,13 +812,6 @@ def practise3():
     x_te_np = x_te_np.squeeze()
     y_te_np = pred_te.detach().numpy().squeeze()
     # embed() # 主要验证预测的准确性。目前来看预测的准确性不行
-
-
-    # rh = dump_model_shapes(model3, x_te)
-
-    # attn = RegHook.get_attn_sys(model=model3,rh=rh,layers='encoder.layers.0.self_attn')
-    # embed()
-    # plot_heads(attn=attn['encoder.layers.0.self_attn'], batch_idx=0, title="Layer 0 Self-Attention")
 
 
     # 4. 测试
@@ -990,7 +872,6 @@ def rollout_forecast(model, seed_seq, steps, device, use_causal_mask=False):
     if was_training:
         model.train()
     return torch.cat(preds, dim=1)                       # [B, steps]
-
 
 # ---------------------------------------------------------------------
 # 2. 单起点 Rollout 可视化（已修 broadcast）

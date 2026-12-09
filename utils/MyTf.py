@@ -3,6 +3,8 @@ import numpy as np
 import weakref
 import torch
 import torch.nn.functional as F
+from scipy.signal import savgol_filter
+from scipy.ndimage import gaussian_filter1d, uniform_filter1d
 
 import matplotlib.pyplot as plt
 
@@ -824,6 +826,24 @@ class MySinNet():
         z = np.column_stack(( h[:,t:],-h[:,:t]))
         return z
     @staticmethod
+    def mysin(z):
+        h = np.column_stack((np.sin(z),np.cos(z) ))
+        return h
+    @staticmethod
+    def de_mysin(z,h):
+        t = h.shape[-1]//2
+        z = h[:,t:]
+        return z
+    @staticmethod
+    def mycos(z):
+        h = np.column_stack((np.sin(z),np.cos(z) ))
+        return h
+    @staticmethod
+    def de_mycos(z,h):
+        t = h.shape[-1]//2
+        z = -h[:,:t]
+        return z
+    @staticmethod
     def no_active(z):
         h = z
         return h
@@ -932,18 +952,18 @@ class MySinNet():
             if i ==0:
                 # layer["w"]= 0.2*np.random.randn(dim_in,list_num_hidden[i])-0.1 # 用sigmoid激活函数
                 layer["w"]= 0.01*np.random.rand(dim_in,list_num_hidden[i])  # 用relu 激活函数
+                layer["b"] = 0.1*np.ones([1,list_num_hidden[i]])
             else:
                 # layer["w"]= 0.2*np.random.randn(list_num_hidden[i-1],list_num_hidden[i])-0.1 # 用sigmoid激活函数
                 if self.layers[i-1]['act_fun'].__name__ == 'sincos':
-                    layer["w"]= 0.01*np.random.rand(list_num_hidden[i-1]*2,list_num_hidden[i]) 
+                    layer["w"]= 0.01*np.random.rand(list_num_hidden[i-1]*2,list_num_hidden[i])
+                    layer["b"] = 0.1*np.ones([1,list_num_hidden[i]])
                 else:
-                    layer["w"]= 0.01*np.random.randn(list_num_hidden[i-1],list_num_hidden[i]) # 用relu 激活函数
-            
-            # 定义每一层的偏置
-            layer["b"] = 0.1*np.ones([1,list_num_hidden[i]])
+                    layer["w"]= 0.01*np.random.rand(list_num_hidden[i-1],list_num_hidden[i])
+                    layer["b"] = 0.1*np.ones([1,list_num_hidden[i]])
+                
             layer["act_fun"]= list_act_funs[i]
             layer["de_act_fun"]= list_de_act_funs[i]
-            # layers.append(layer)
             self.layers[i] = layer
         return len(self.layers.keys())
     def fead_forward(self,datas,laynames=None):
@@ -966,8 +986,17 @@ class MySinNet():
                         midValue[v] = {'netIn':inputs,'actIn':z}
             else:
                 inputs = h
-                z = np.dot(inputs,layer["w"])+ layer["b"]
-                h = layer['act_fun'](z)
+                if self.layers[v-1]['act_fun'].__name__ == 'mysin':
+                    t = inputs.shape[1]//2
+                    z = np.dot(inputs[:,:t],layer["w"])+ layer["b"]
+                    h = layer['act_fun'](z)
+                elif self.layers[v-1]['act_fun'].__name__ == 'mycos':
+                    t = inputs.shape[1]//2
+                    z = np.dot(inputs[:,t:],layer["w"])+ layer["b"]
+                    h =layer['act_fun'](z)
+                else:
+                    z = np.dot(inputs,layer["w"])+ layer["b"]
+                    h = layer['act_fun'](z)
                 if laynames is not None:
                     if laynames == 'all' or (v in laynames):
                         midValue[v] = {'netIn':inputs,'actIn':z}
@@ -989,14 +1018,14 @@ class MySinNet():
         arr = np.asarray(list(self.layers.keys()))
         arr = np.sort(arr)[::-1]
         for i,v in enumerate(arr):
-            if i ==0:
+            if i ==0: #目前最后一层的actFunc只能是no_active
                 h = output
                 z = midIn[v]['actIn']  
                 delta = deltas0*self.layers[v]["de_act_fun"](z,h)
             else:
                 h = midIn[v+1]['netIn']
                 z = midIn[v]['actIn']  
-                # print(layers[index]["de_act_fun"](z,h)[1])
+                    
                 delta = np.dot(delta,self.layers[v+1]["w"].T)*self.layers[v]["de_act_fun"](z,h)
                 if self.layers[v]['act_fun'].__name__ == 'sincos':
                     t = delta.shape[1]
@@ -1008,7 +1037,17 @@ class MySinNet():
         arr = np.asarray(list(self.layers.keys()))
         for i,v in enumerate(arr):
             # 计算 dw 与 db
-            dw = np.dot(midIn[v]['netIn'].T,deltas[v])
+            if v >= 1:
+                if self.layers[v-1]['act_fun'].__name__ == 'mysin':
+                    t = midIn[v]['netIn'].shape[1]//2
+                    dw = np.dot(midIn[v]['netIn'][:,:t].T,deltas[v])
+                elif self.layers[v-1]['act_fun'].__name__ == 'mycos':
+                    t = midIn[v]['netIn'].shape[1]//2
+                    dw = np.dot(midIn[v]['netIn'][:,t:].T,deltas[v])
+                else:
+                    dw = np.dot(midIn[v]['netIn'].T,deltas[v])
+            else:
+                dw = np.dot(midIn[v]['netIn'].T,deltas[v])
             db = np.sum(deltas[v],axis=0,keepdims=True)
             # 梯度下降
             self.layers[v]["w"] = self.layers[v]["w"] - alpha*dw
@@ -1091,7 +1130,8 @@ class MyFit():
         return arr
     @staticmethod
     def _biploy_ext_value(a, b, c):
-        """根据二次多项式 y = a*x^2 + b*x + c 的系数, 求极值以及对应的 x """
+        """根据二次多项式 y = a*x^2 + b*x + c 的系数, 求极值以及对应的 x 
+        返回值: 极值对应x的值; 最小值(a>0); 最大值(a<0)"""
         if a == 0:
             return None
             # raise ValueError("a 不能为 0，否则不是二次函数")
@@ -1131,8 +1171,9 @@ class MyFit():
         
         return sn[x_ext_sn],x_ext_sn,x_sn_ext,x_ext
     def _split_x(self,nm):
-        """dd是一个字典, 包含有x, y, nm, sn。
-        功能: 根据y的长度和二次拟合的误差对数据进行拆分, 如果不能拆分，那么就补充系数和残差 
+        """功能: 根据y的长度和二次拟合的误差对数据进行拆分, 如果不能拆分，那么就补充系数和残差; 拆分的结果直接放在rst字典中
+        参数nm: 是rst字段中的key;
+        返回: 拆分的key数组
         """
         w,r,*_ = np.linalg.lstsq(np.column_stack((self.rst[nm]['x']**2,self.rst[nm]['x'],np.ones_like(self.rst[nm]['x']))),
                                  self.rst[nm]['y'] )
@@ -1157,6 +1198,7 @@ class MyFit():
         return [f"{rst2['nm']}0",f"{rst2['nm']}1"]
     
     def train(self):
+        """把整个x,y拆成N段x,y,且输出拟合二次项参数"""
         arr = []
         arr2 = self._split_x("0")
         if arr2 is not None:
@@ -1172,6 +1214,7 @@ class MyFit():
                 arr = arr2
         return len(self.rst.keys())
     def plot_all(self):
+        """绘制出self.rst 字典中各段的图像"""
         x = []
         y = []
         fig,axs = plt.subplots(1,1)
@@ -1181,6 +1224,106 @@ class MyFit():
                             label=self.rst[i]['nm'])
             _ = axs.scatter(x=self.rst[i]['x'],y=self.rst[i]['y'],label=f"{self.rst[i]['nm']}ori")
         plt.show()
+
+    def smooth_and_derivative(self, ky="0",funcName='gaussian', window_length=7, polyorder=3, sigma=3):
+        """
+        对一维数据做平滑拟合，返回平滑曲线、误差带、任意点导数函数。
+        Parameters
+        ----------
+        y_raw : array-like 原始 y 值（一维）,直接使用对象中的y
+        funcName : {'savgol_filter', 'gaussian'}平滑方式
+        window_length : int, default 7 SG 滤波窗口长度（会自动调整为奇数，并 clamp 到数据长度内）
+        polyorder : int, default 3  多项式阶数
+        sigma : float, default 3 高斯滤波的标准差（以索引为单位）
+        Returns
+        -------
+        dict with keys:
+            'y_smooth'   : ndarray, 平滑后的曲线
+            'y_lower'    : ndarray, 误差带下界 (y_smooth - 1σ)
+            'y_upper'    : ndarray, 误差带上界 (y_smooth + 1σ)
+            'y_std'      : ndarray, 误差带半宽（1σ 估计）
+            'deriv_func' : callable, deriv_func(x_eval=None)
+                        - x_eval=None  → 返回所有原始点的导数数组
+                        - x_eval=标量  → 返回该点导数（float）
+                        - x_eval=数组  → 返回对应导数（ndarray，线性插值）
+            'x'          : ndarray, 索引轴（0..N-1）
+            'funcName', 'window_length', 'polyorder', 'sigma' : 参数记录
+        """
+        # y_raw = np.asarray(y_raw, dtype=float).ravel()
+        N = len(self.rst[ky]['y'])
+        if N < 3:
+            raise ValueError("y_raw 至少需要 3 个点")
+
+        x = np.arange(N, dtype=float)
+
+        # ---------- 平滑 + 导数 ----------
+        if funcName == 'savgol_filter':
+            wl = int(window_length)
+            if wl % 2 == 0:
+                wl += 1                                  # 必须是奇数
+            wl = min(wl, N if N % 2 == 1 else N - 1)     # 不超过数据长度
+            if wl <= polyorder:
+                raise ValueError(
+                    f"window_length 调整后为 {wl}，必须 > polyorder({polyorder})。"
+                    f"请减小 polyorder 或增大 window_length。"
+                )
+            y_smooth = savgol_filter(self.rst[ky]['y'], wl, polyorder, mode='interp')
+            y_deriv  = savgol_filter(self.rst[ky]['y'], wl, polyorder, deriv=1, mode='interp')
+
+            # 误差带：窗口内残差的 std
+            resid = self.rst[ky]['y'] - y_smooth
+            half  = wl // 2
+            y_std = np.empty(N)
+            for i in range(N):
+                lo, hi = max(0, i - half), min(N, i + half + 1)
+                seg = resid[lo:hi]
+                y_std[i] = seg.std(ddof=1) if len(seg) > 1 else 0.0
+
+        elif funcName == 'gaussian':
+            sigma_idx = float(sigma)
+            if sigma_idx <= 0:
+                raise ValueError("sigma 必须 > 0")
+
+            y_smooth = gaussian_filter1d(self.rst[ky]['y'], sigma=sigma_idx, order=0, mode='nearest')
+            y_deriv  = gaussian_filter1d(self.rst[ky]['y'], sigma=sigma_idx, order=1, mode='nearest')
+
+            # 误差带：约 ±3σ 窗口内残差的滑动 std（用 uniform_filter 快速计算）
+            resid = self.rst[ky]['y'] - y_smooth
+            win = max(3, int(6 * sigma_idx) | 1)         # 奇数窗口
+            win = min(win, N if N % 2 == 1 else N - 1)
+            mean_r  = uniform_filter1d(resid, size=win, mode='nearest')
+            mean_r2 = uniform_filter1d(resid * resid, size=win, mode='nearest')
+            y_std = np.sqrt(np.maximum(mean_r2 - mean_r ** 2, 0.0))
+        else:
+            raise ValueError(f"funcName 必须是 'savgol_filter' 或 'gaussian'，收到: {funcName}")
+
+        y_lower = y_smooth - y_std
+        y_upper = y_smooth + y_std
+
+        # ---------- 任意点导数 ----------
+        def deriv_func(x_eval=None):
+            if x_eval is None:
+                return y_deriv.copy()
+            x_arr = np.atleast_1d(np.asarray(x_eval, dtype=float))
+            out = np.interp(x_arr, x, y_deriv,
+                            left=y_deriv[0], right=y_deriv[-1])   # 边界用端点值外推
+            # 标量输入 → 返回标量
+            if np.isscalar(x_eval) or (isinstance(x_eval, np.ndarray) and x_eval.ndim == 0):
+                return float(out[0])
+            return out
+
+        return {
+            'y_smooth':   y_smooth,
+            'y_lower':    y_lower,
+            'y_upper':    y_upper,
+            'y_std':      y_std,
+            'deriv_func': deriv_func,
+            'x':          x,
+            'funcName':   funcName,
+            'window_length': window_length if funcName == 'savgol_filter' else None,
+            'polyorder':  polyorder if funcName == 'savgol_filter' else None,
+            'sigma':      sigma if funcName == 'gaussian' else None,
+        }
 
 
 if __name__ == "__main__":
