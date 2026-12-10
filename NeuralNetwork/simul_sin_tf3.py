@@ -676,11 +676,6 @@ y_seq = pd.to_numeric(df['angles'], errors='coerce').values
 # plot_all(rst)
 
 
-mfit = MyFit(y_seq,x=t)
-mfit.train()
-mfit.plot_all()
-embed()
-
 #下面是使用 自定义神经网络
 list_num_hidden=[4,1]
 list_act_funs = [MySinNet.mycos,MySinNet.no_active]
@@ -717,7 +712,7 @@ sca1 = axs.scatter(x=t,y=y_seq,label="ori")
 sca2 = axs.scatter(x=t,y=arr@w1,label="pred")
 axs.legend()
 plt.show()
-embed()
+
 
 #下面直接修改模型中的参数，看结果是否能很大的优化
 # w1 对一个的值：[12.01579914, 84.67315883]

@@ -5,6 +5,7 @@ import torch
 import torch.nn.functional as F
 from scipy.signal import savgol_filter
 from scipy.ndimage import gaussian_filter1d, uniform_filter1d
+from scipy.interpolate import PchipInterpolator, CubicSpline
 
 import matplotlib.pyplot as plt
 
@@ -1052,6 +1053,10 @@ class MySinNet():
             # 梯度下降
             self.layers[v]["w"] = self.layers[v]["w"] - alpha*dw
             self.layers[v]["b"] = self.layers[v]["b"] - alpha*db
+            
+            t = np.vstack((self.layers[v]['w'],self.layers[v]['b']))
+            t = np.column_stack((t,np.vstack((self.layers[v]['w'],self.layers[v]['b'])) ))
+            np.savetxt(f"D:/layer{v}.csv", t, delimiter=',', fmt='%d', mode='a')
         return loss,output
     def train(self,data_train,labs_train,epoch=500,batchSize=10):
         N,dim_in = np.shape(data_train)
@@ -1059,17 +1064,7 @@ class MySinNet():
             lab_train_onehot = MySinNet.tfOneHot(labs_train)
         else:
             lab_train_onehot = labs_train
-        # 准备 bulid_net
-        # list_num_hidden=[4,4,3]
-        # list_act_funs = [relu,relu,no_active] #[relu,relu,relu,relu,no_active]   #[relu,relu,no_active]  sigmod
-        # list_de_act_funs= [de_relu,de_relu,de_no_active] #[de_relu,de_relu,de_relu,de_relu,de_no_active]    #[de_relu,de_relu,de_no_active] de_sigmoid
-        
-        # 定义损失函数
-        # loss_fun = MySinNet.loss_L2 #loss_CE
-        # de_loss_fun = MySinNet.de_loss_L2 #de_loss_CE
-        # _ = self.bulid_net(dim_in,list_num_hidden,list_act_funs,list_de_act_funs,lossFunc=loss_fun,deLossFunc=de_loss_fun)
-        
-        
+
         # 进行训练
         # n_epoch = 200
         # batchsize =4
@@ -1225,6 +1220,100 @@ class MyFit():
             _ = axs.scatter(x=self.rst[i]['x'],y=self.rst[i]['y'],label=f"{self.rst[i]['nm']}ori")
         plt.show()
 
+    @staticmethod
+    def to_uniform_y(x, y, num=None, method='pchip', return_x=False, verbose=False):
+        """
+        将非均匀采样的 (x, y) 重采样到等距网格，得到可直接用于平滑的 y。
+
+        Parameters
+        ----------
+        x : array-like
+            原始 x 坐标（不必有序，可有重复，可有 NaN）
+        y : array-like
+            原始 y 值（与 x 等长，可含 NaN）
+        num : int, optional
+            等距网格的点数。默认 = 去除无效点后的有效点数。
+            想保留更多细节可设大一些（如 2~4 倍）。
+        method : {'linear', 'pchip', 'cubic'}, default 'pchip'
+            插值方法：
+            - linear : np.interp，最稳，无过冲
+            - pchip  : 保形三次插值，无过冲且曲线光滑（推荐）
+            - cubic  : 标准三次样条，光滑但可能过冲
+        return_x : bool, default False
+            True 时同时返回等距网格 x_uniform，方便对照/绘图
+        verbose : bool, default False
+            打印均匀性指标（间距变异系数 CV）
+
+        Returns
+        -------
+        y_uniform : ndarray
+            等距网格上的 y（长度 = num），可直接作为 smooth_and_derivative 的 y_raw
+        x_uniform : ndarray (仅 return_x=True)
+            等距网格 x = linspace(x.min(), x.max(), num)
+        """
+        x = np.asarray(x, dtype=float).ravel()
+        y = np.asarray(y, dtype=float).ravel()
+        if len(x) != len(y):
+            raise ValueError(f"x 与 y 长度不一致: {len(x)} vs {len(y)}")
+        if len(x) < 2:
+            raise ValueError("至少需要 2 个有效点")
+
+        # 1) 去 NaN / Inf
+        mask = np.isfinite(x) & np.isfinite(y)
+        x, y = x[mask], y[mask]
+        if len(x) < 2:
+            raise ValueError("去掉 NaN/Inf 后有效点不足 2 个")
+
+        # 2) 按 x 升序排列
+        order = np.argsort(x)
+        x, y = x[order], y[order]
+
+        # 3) 合并重复 x（取 y 均值）
+        if np.any(np.diff(x) <= 0):
+            ux, inv = np.unique(x, return_inverse=True)
+            inv = inv.ravel()
+            uy = np.zeros_like(ux)
+            cnt = np.zeros_like(ux)
+            np.add.at(uy, inv, y)
+            np.add.at(cnt, inv, 1)
+            y = uy / cnt
+            x = ux
+            if len(x) < 2:
+                raise ValueError("合并重复 x 后有效点不足 2 个")
+
+        # 4) 均匀性体检
+        dx = np.diff(x)
+        cv = float(dx.std() / dx.mean()) if dx.mean() > 0 else 0.0
+        if verbose:
+            print(f"[to_uniform_y] 原始点数={len(x)}, "
+                f"间距 min={dx.min():.3g}, max={dx.max():.3g}, "
+                f"CV={cv:.3f}")
+            if cv < 0.05:
+                print("  提示: CV<0.05，数据已接近均匀，直接使用亦可。")
+
+        # 5) 生成等距网格
+        if num is None:
+            num = len(x)
+        num = int(num)
+        if num < 2:
+            raise ValueError("num 必须 >= 2")
+
+        x_uniform = np.linspace(x.min(), x.max(), num)
+
+        # 6) 插值
+        if method == 'linear':
+            y_uniform = np.interp(x_uniform, x, y)
+        elif method == 'pchip':
+            y_uniform = PchipInterpolator(x, y, extrapolate=True)(x_uniform)
+        elif method == 'cubic':
+            y_uniform = CubicSpline(x, y, extrapolate=True)(x_uniform)
+        else:
+            raise ValueError(f"未知 method: {method}，"
+                            f"可选 'linear' / 'pchip' / 'cubic'")
+
+        if return_x:
+            return y_uniform, x_uniform
+        return y_uniform
     def smooth_and_derivative(self, ky="0",funcName='gaussian', window_length=7, polyorder=3, sigma=3):
         """
         对一维数据做平滑拟合，返回平滑曲线、误差带、任意点导数函数。
@@ -1235,9 +1324,8 @@ class MyFit():
         window_length : int, default 7 SG 滤波窗口长度（会自动调整为奇数，并 clamp 到数据长度内）
         polyorder : int, default 3  多项式阶数
         sigma : float, default 3 高斯滤波的标准差（以索引为单位）
-        Returns
         -------
-        dict with keys:
+        return: <dict> with keys:
             'y_smooth'   : ndarray, 平滑后的曲线
             'y_lower'    : ndarray, 误差带下界 (y_smooth - 1σ)
             'y_upper'    : ndarray, 误差带上界 (y_smooth + 1σ)
@@ -1324,7 +1412,197 @@ class MyFit():
             'polyorder':  polyorder if funcName == 'savgol_filter' else None,
             'sigma':      sigma if funcName == 'gaussian' else None,
         }
+    def plot_smooth_result(self, result,ky="0", x=None, title=None, figsize=(10, 7)):
+        """
+        可视化 smooth_and_derivative 的结果（上：平滑+误差带；下：导数）。
+        Parameters
+        ----------
+        y_raw : array-like; 对应self.rst[ky]['y']原始数据
+        result : dict; smooth_and_derivative 函数的返回值
+        x : array-like, optional
+            用于显示的 x 轴（默认用索引）。
+            注意：deriv_func 的输入仍以索引为单位，导数含义是 dy/d(index)。
+        title : str, optional 总标题
+        figsize : tuple 图像尺寸
+        Returns
+        -------
+        fig : matplotlib.figure.Figure
+        """
+        y_raw = np.asarray(self.rst[ky]['y'], dtype=float).ravel()
+        N = len(y_raw)
+        if x is None:
+            x = np.arange(N, dtype=float)
+        else:
+            x = np.asarray(x, dtype=float)
+            if len(x) != N:
+                raise ValueError("x 的长度必须和 y_raw 一致")
 
+        y_smooth = result['y_smooth']
+        y_lower  = result['y_lower']
+        y_upper  = result['y_upper']
+        y_deriv  = result['deriv_func']()
+
+        fig, (ax1, ax2) = plt.subplots(
+            2, 1, figsize=figsize, sharex=True,
+            gridspec_kw={'height_ratios': [2, 1]}
+        )
+
+        # ---- 上图：原始 + 平滑 + 误差带 ----
+        ax1.scatter(x, y_raw, s=12, color='gray', alpha=0.5, label='raw', zorder=1)
+        ax1.plot(x, y_smooth, 'C0', lw=2, label='smooth', zorder=3)
+        ax1.fill_between(x, y_lower, y_upper,
+                        color='C0', alpha=0.3, label='±1σ band', zorder=2)
+        ax1.set_ylabel('y')
+        ax1.legend(loc='best')
+        ax1.grid(alpha=0.3)
+
+        info = result['funcName']
+        if info == 'savgol_filter':
+            info += f" (window={result['window_length']}, order={result['polyorder']})"
+        elif info == 'gaussian':
+            info += f" (sigma={result['sigma']})"
+        ax1.set_title(f'Smoothing: {info}')
+
+        # ---- 下图：导数 ----
+        ax2.plot(x, y_deriv, 'C1', lw=2, label='dy/d(index)')
+        ax2.axhline(0, color='k', lw=0.5, ls='--')
+        ax2.set_xlabel('index (or x)')
+        ax2.set_ylabel('derivative')
+        ax2.legend(loc='best')
+        ax2.grid(alpha=0.3)
+
+        if title:
+            fig.suptitle(title)
+
+        plt.tight_layout()
+        return fig
+    def find_smooth_extrema(self,y_smooth, x=None, kind='both', refine=True, include_endpoints=False):
+        """
+        求平滑曲线 y(x) 的局部极值点。
+        Parameters
+        ----------
+        y_smooth : array-like 或 dict
+            平滑后的 y 值数组；也可以直接传入 smooth_and_derivative 的返回值 dict，
+            此时会自动取出 y_smooth 和 x（索引轴）。
+        x : array-like, optional
+            与 y_smooth 等长的 x 坐标。
+            - 若 y_smooth 是 dict 且 x=None → 用 dict['x']（索引 0..N-1）
+            - 若 y_smooth 是数组且 x=None → 用 0..N-1
+            - 传入物理 x 时，结果即为物理坐标下的极值位置
+        kind : {'both', 'max', 'min'}, default 'both'
+            返回哪类极值：极大、极小、或两者
+        refine : bool, default True
+            是否用三点抛物线做亚网格精化（结果更精确，推荐）
+        include_endpoints : bool, default False
+            是否把首尾点也视为候选极值（一般不推荐，边界值不可靠）
+
+        Returns
+        -------
+        extrema_y : ndarray
+            极值（y 值），按 x 升序
+        extrema_x : ndarray
+            极值对应的 x 值，按 x 升序
+
+        Notes
+        -----
+        返回顺序为 (极值_y, 极值_x)，与调用者描述一致。
+        若需同时知道每个极值是 max 还是 min，可设 kind='both' 后用
+        extremum_types 辅助判断（见下方示例），或分别调用 kind='max'/'min'。
+        """
+        # ---------- 1) 提取 y 和 x ----------
+        if isinstance(y_smooth, dict):
+            result = y_smooth
+            y = np.asarray(result['y_smooth'], dtype=float).ravel()
+            if x is None:
+                x = result['x']
+        else:
+            y = np.asarray(y_smooth, dtype=float).ravel()
+            if x is None:
+                x = np.arange(len(y), dtype=float)
+
+        x = np.asarray(x, dtype=float).ravel()
+        if len(x) != len(y):
+            raise ValueError(f"x 与 y 长度不一致: {len(x)} vs {len(y)}")
+        N = len(y)
+        if N < 3:
+            return np.array([]), np.array([])
+
+        # ---------- 2) 找局部极值（相邻比较） ----------
+        idx_max, idx_min = [], []
+        i_start = 0 if include_endpoints else 1
+        i_end   = N if include_endpoints else N - 1
+
+        for i in range(i_start, i_end):
+            # 处理端点（include_endpoints=True 时）
+            yl = y[i - 1] if i - 1 >= 0 else -np.inf
+            yr = y[i + 1] if i + 1 < N else -np.inf
+            if include_endpoints:
+                # 端点只与单侧比较
+                if i == 0:
+                    if y[0] > y[1]: idx_max.append(0)
+                    elif y[0] < y[1]: idx_min.append(0)
+                    continue
+                if i == N - 1:
+                    if y[-1] > y[-2]: idx_max.append(N - 1)
+                    elif y[-1] < y[-2]: idx_min.append(N - 1)
+                    continue
+
+            if y[i] > yl and y[i] > yr:
+                idx_max.append(i)
+            elif y[i] < yl and y[i] < yr:
+                idx_min.append(i)
+
+        # ---------- 3) 按 kind 筛选 ----------
+        if kind == 'max':
+            idx = sorted(idx_max)
+        elif kind == 'min':
+            idx = sorted(idx_min)
+        elif kind == 'both':
+            idx = sorted(idx_max + idx_min)
+        else:
+            raise ValueError(f"kind 必须是 'both'/'max'/'min'，收到: {kind}")
+
+        if len(idx) == 0:
+            return np.array([]), np.array([])
+
+        idx = np.array(idx, dtype=int)
+
+        # ---------- 4) 亚网格精化（三点抛物线拟合） ----------
+        if refine:
+            x_ext = np.empty(len(idx))
+            y_ext = np.empty(len(idx))
+            for j, i in enumerate(idx):
+                if i == 0 or i == N - 1:
+                    # 端点无法做三点拟合，直接用原值
+                    x_ext[j], y_ext[j] = x[i], y[i]
+                    continue
+                x0, x1, x2 = x[i - 1], x[i], x[i + 1]
+                y0, y1, y2 = y[i - 1], y[i], y[i + 1]
+                # 三点抛物线 y = a x^2 + b x + c 的顶点
+                # a = [ (y2-y1)/(x2-x1) - (y1-y0)/(x1-x0) ] / (x2-x0)
+                denom = (x2 - x0)
+                if abs(denom) < 1e-15:
+                    x_ext[j], y_ext[j] = x1, y1
+                    continue
+                d1 = (y1 - y0) / (x1 - x0) if (x1 - x0) != 0 else 0.0
+                d2 = (y2 - y1) / (x2 - x1) if (x2 - x1) != 0 else 0.0
+                a = (d2 - d1) / denom
+                if abs(a) < 1e-15:
+                    x_ext[j], y_ext[j] = x1, y1
+                    continue
+                b = d1 - a * (x1 + x0)
+                x_peak = -b / (2 * a)
+                # 保证精化点落在窗口内，否则回退
+                if not (x0 <= x_peak <= x2):
+                    x_ext[j], y_ext[j] = x1, y1
+                    continue
+                c = y0 - a * x0 ** 2 - b * x0
+                y_peak = a * x_peak ** 2 + b * x_peak + c
+                x_ext[j], y_ext[j] = x_peak, y_peak
+        else:
+            x_ext, y_ext = x[idx], y[idx]
+
+        return y_ext, x_ext
 
 if __name__ == "__main__":
     # rng = np.random.default_rng(0)

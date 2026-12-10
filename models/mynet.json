@@ -1,0 +1,27 @@
+{
+  "format_version": 1,
+  "tfOneHot": false,
+  "dim_in": 1,
+  "list_num_hidden": [
+    8,
+    8,
+    1
+  ],
+  "list_act": [
+    "relu",
+    "relu",
+    "no_active"
+  ],
+  "list_de_act": [
+    "de_relu",
+    "de_relu",
+    "de_no_active"
+  ],
+  "loss": "loss_L2",
+  "de_loss": "de_loss_L2",
+  "list_residual": [
+    false,
+    true,
+    false
+  ]
+}
