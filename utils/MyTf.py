@@ -6,6 +6,7 @@ import torch.nn.functional as F
 from scipy.signal import savgol_filter
 from scipy.ndimage import gaussian_filter1d, uniform_filter1d
 from scipy.interpolate import PchipInterpolator, CubicSpline
+from IPython import embed
 
 import matplotlib.pyplot as plt
 
@@ -542,7 +543,7 @@ class LinearSimCurve():
         }
 
 class MyNNet():
-    """自定义神经网络, init中构建了网络"""
+    """已经移到 MyNNet.py中,自定义神经网络, init中构建了网络 """
     def __init__(self,dim_in,list_num_hidden,list_act_funs,list_de_act_funs,lossFunc,deLossFunc,tfOneHot=False):
         self.layers = {}
         self.tfOneHot = tfOneHot
@@ -741,26 +742,13 @@ class MyNNet():
             self.layers[v]["w"] = self.layers[v]["w"] - alpha*dw
             self.layers[v]["b"] = self.layers[v]["b"] - alpha*db
         return loss,output
-    def train(self,data_train,labs_train,epoch=500,batchSize=10):
+    def train(self,data_train,labs_train,epoch=500,batchSize=10,alpha=0.01):
         N,dim_in = np.shape(data_train)
         if self.tfOneHot == True and labs_train.ndim <= 1:
             lab_train_onehot = MyNNet.tfOneHot(labs_train)
         else:
             lab_train_onehot = labs_train
-        # 准备 bulid_net
-        # list_num_hidden=[4,4,3]
-        # list_act_funs = [relu,relu,no_active] #[relu,relu,relu,relu,no_active]   #[relu,relu,no_active]  sigmod
-        # list_de_act_funs= [de_relu,de_relu,de_no_active] #[de_relu,de_relu,de_relu,de_relu,de_no_active]    #[de_relu,de_relu,de_no_active] de_sigmoid
-        
-        # 定义损失函数
-        # loss_fun = MyNNet.loss_L2 #loss_CE
-        # de_loss_fun = MyNNet.de_loss_L2 #de_loss_CE
-        # _ = self.bulid_net(dim_in,list_num_hidden,list_act_funs,list_de_act_funs,lossFunc=loss_fun,deLossFunc=de_loss_fun)
-        
-        
-        # 进行训练
-        # n_epoch = 200
-        # batchsize =4
+
         N_batch = N//batchSize
         for i in range(epoch):
             # 数据打乱
@@ -771,7 +759,7 @@ class MyNNet():
                 index = rand_index[j*batchSize:(j+1)*batchSize]
                 batch_datas = data_train[index]
                 batch_labs = lab_train_onehot[index]
-                loss,output = self.back_boardcast(batch_datas,batch_labs,alpha=0.01)
+                loss,output = self.back_boardcast(batch_datas,batch_labs,alpha=alpha)
                 loss_sum = loss_sum+loss
                 
             if self.tfOneHot == True and i%100 == 0:
@@ -786,13 +774,14 @@ class MyNNet():
             # print("epoch %d  error  %.2f%%  loss_all %.2f"%(i,error*100,loss_sum))
 
 class MySinNet():
-    """使用三角函数作为激活函数, 注意原始的X和 原始的Y都是N*M的矩阵"""
+    """使用三角函数作为激活函数, 注意原始的X和 原始的Y都是N*M的矩阵,? 这个好像用处不大，因为"""
     def __init__(self,dim_in,list_num_hidden,list_act_funs,list_de_act_funs,lossFunc,deLossFunc,tfOneHot=False,dimInFunc=None):
         """dim_in: 原始输入数据的维度(列数); list_num_hidden: 数组,每层的维度(列数); 
         list_act_funs: 数组,每层的激活函数; list_de_act_funs: 数组,每层的激活函数返向函数; 
         lossFunc: 损失函数; deLossFunc: 损失函数的返向函数
         tfOneHot: 是否要对Y进行onehot处理; dimInFunc: 字典, 格式: {列:[函数]}, 把原始数据按函数增加多列"""
         self.layers = {}
+        self._train_cnt=0
         self.tfOneHot = tfOneHot
         self.lossFunc = lossFunc
         self.deLossFunc = deLossFunc
@@ -1018,6 +1007,9 @@ class MySinNet():
         deltas =[]
         arr = np.asarray(list(self.layers.keys()))
         arr = np.sort(arr)[::-1]
+        # if N==30 and self._train_cnt <= 100: #调式
+        #     print(f"0层w:{self.layers[0]['w']},0层b:{self.layers[0]['b']}") #调式
+        #     print(f"1层w:{self.layers[1]['w']},1层b:{self.layers[1]['b']}") #调式
         for i,v in enumerate(arr):
             if i ==0: #目前最后一层的actFunc只能是no_active
                 h = output
@@ -1025,7 +1017,7 @@ class MySinNet():
                 delta = deltas0*self.layers[v]["de_act_fun"](z,h)
             else:
                 h = midIn[v+1]['netIn']
-                z = midIn[v]['actIn']  
+                z = midIn[v]['actIn']
                     
                 delta = np.dot(delta,self.layers[v+1]["w"].T)*self.layers[v]["de_act_fun"](z,h)
                 if self.layers[v]['act_fun'].__name__ == 'sincos':
@@ -1053,17 +1045,22 @@ class MySinNet():
             # 梯度下降
             self.layers[v]["w"] = self.layers[v]["w"] - alpha*dw
             self.layers[v]["b"] = self.layers[v]["b"] - alpha*db
-            
-            t = np.vstack((self.layers[v]['w'],self.layers[v]['b']))
-            t = np.column_stack((t,np.vstack((self.layers[v]['w'],self.layers[v]['b'])) ))
-            np.savetxt(f"D:/layer{v}.csv", t, delimiter=',', fmt='%d', mode='a')
+        
+        # if N==30 and self._train_cnt <= 100: #调式
+        #     print(f"loss: {loss},0层w:{self.layers[0]['w']},0层b:{self.layers[0]['b']}") #调式
+        #     print(f"1层w:{self.layers[1]['w']},1层b:{self.layers[1]['b']}") #调式
+        #     # embed()
+        #     print(f"第{self._train_cnt}次: dw:{midIn[0]['netIn'].T@deltas[0]}")
+        #     self._train_cnt = self._train_cnt + 1
         return loss,output
-    def train(self,data_train,labs_train,epoch=500,batchSize=10):
+    def train(self,data_train,labs_train,epoch=500,batchSize=10,alpha=0.01):
         N,dim_in = np.shape(data_train)
         if self.tfOneHot == True and labs_train.ndim <= 1:
             lab_train_onehot = MySinNet.tfOneHot(labs_train)
         else:
             lab_train_onehot = labs_train
+        if data_train.ndim <= 1:
+            data_train = data_train.reshape(-1,1)
 
         # 进行训练
         # n_epoch = 200
@@ -1072,13 +1069,14 @@ class MySinNet():
         for i in range(epoch):
             # 数据打乱
             rand_index  = np.random.permutation(N).tolist()
+            # rand_index = np.asarray(range(N) )
             # 每个batch 更新一下weight
             loss_sum =0
             for j in range(N_batch):
                 index = rand_index[j*batchSize:(j+1)*batchSize]
                 batch_datas = data_train[index]
                 batch_labs = lab_train_onehot[index]
-                loss,output = self.back_boardcast(batch_datas,batch_labs,alpha=0.01)
+                loss,output = self.back_boardcast(batch_datas,batch_labs,alpha=alpha)
                 loss_sum = loss_sum+loss
                 
             if self.tfOneHot == True and i%100 == 0:
@@ -1091,7 +1089,8 @@ class MySinNet():
         return loss_sum
 
 class MyFit():
-    """全部使用二次项进行拟合, 根据最大值或最小值进行分段, 每段都使用二次项拟合"""
+    """已经迁移到MyBiFit.py中, 这个已经不是最新的。
+    全部使用二次项进行拟合, 根据最大值或最小值进行分段, 每段都使用二次项拟合"""
     def __init__(self,y,x=None,rsd=1e-6):
         if x is None:
             x = np.asarray(range(len(y)))
@@ -1625,4 +1624,5 @@ if __name__ == "__main__":
     # for f in out["segments"]:
     #     print(f"  [{f['start']:>2},{f['end']:>2}] 点数={f['n_points']:>2} "
     #         f"角度={f['angle_deg']:.2f}°")
+    embed()
     pass
