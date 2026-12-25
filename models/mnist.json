@@ -1,0 +1,36 @@
+{
+  "format_version": 2,
+  "tfOneHot": true,
+  "dim_in": 784,
+  "list_num_hidden": [
+    256,
+    128,
+    10
+  ],
+  "list_act": [
+    "relu",
+    "relu",
+    "no_active"
+  ],
+  "list_de_act": [
+    "de_relu",
+    "de_relu",
+    "de_no_active"
+  ],
+  "loss": "loss_CE",
+  "de_loss": "de_loss_CE",
+  "list_residual": [
+    false,
+    false,
+    false
+  ],
+  "list_layer_types": [
+    "dense",
+    "dense",
+    "dense"
+  ],
+  "attn_num_heads": 1,
+  "pos_encoding": "none",
+  "max_len": null,
+  "ffn_dim": null
+}

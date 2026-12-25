@@ -1,5 +1,5 @@
 class MyTfAnalyzer:
-    """Transformer 分析工具类"""
+    """用于分析Transformer的工具类"""
     
     def __init__(self, model):
         self.model = model
@@ -96,5 +96,6 @@ class MyTfAnalyzer:
 
 if __name__ == "__main__":
     # 使用分析工具
-    analyzer = MyTfAnalyzer(transformer)
-    analyzer.print_summary()
+    pass
+    # analyzer = MyTfAnalyzer(transformer)
+    # analyzer.print_summary()

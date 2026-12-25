@@ -393,7 +393,6 @@ def seriesAngles2():
     df.to_pickle("tmp_20261127_02.pkl")
 
 
-
 def test_matspace():
     x = np.linspace(0,7,50,endpoint=True)
     y = np.sin(x)
@@ -405,8 +404,6 @@ def test_matspace():
     y1 = mt.myVrotaion(x[:,0],y,np.pi*1/180) #只要向目标旋转一点点角度，那么就可以很好的的回归出结果
     Q0,R0 = np.linalg.qr(np.column_stack((x,y1)) ) #原始的qr分解
     w0,rsd0 ,*_ = np.linalg.lstsq(Q0,y)
-    
-    
     
     #现在新增加一个点: (0.3,1)
     y1 = mt.myVrotaion(x[:,0],np.sin(x[:,0]*2),np.pi*10/180)
@@ -421,6 +418,17 @@ def test_matspace():
     axs[1].scatter(x=x[:,0],y=y1)
     plt.show()
     embed()
+
+def test_matspace2():
+    df = pd.read_pickle("D:/pyprj/cv2/NeuralNetwork/sinAngle_20261127_02.pkl")
+    x_seq = pd.to_numeric(df['x'], errors='coerce').values
+    y_seq = pd.to_numeric(df['angles'], errors='coerce').values
+    
+    
+    
+    embed()
+
+# 测试一下这个场景，矩阵A @ 向量b，对向量b再补充一个向量，补充的向量是矩阵A的特征向量，
 
 
 if __name__ == "__main__":
@@ -443,9 +451,14 @@ if __name__ == "__main__":
     #         f"角度={f['angle_deg']:.2f}°")
     # seriesAngles()
     # seriesAngles2()
-    # test_matspace()
+    # test_matspace2()
     
+    # 如果是一个椭圆，对于二次项拟合会是什么结果
+    t = np.linspace(0,3*np.pi,200)
+    x_seq = 4*np.sin(t)
+    y_seq = 2*np.cos(t)
     # embed()
+    
     pass
     
 

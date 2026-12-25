@@ -1,0 +1,28 @@
+核心一：对股票进行分析预测，
+		执行顺序：
+		1，闭市前的数据调度："C:\Users\kim\.virtualenvs\stock2-1i_baULT\Scripts\python.exe" crawldata/sch_thread.py sch_config/.sch_bfclose.json
+		2，分析数据："C:\Users\kim\.virtualenvs\cv2-AFZlAyVW\Scripts\python.exe" "D:/pyprj/cv2/stock3/get_result.py" process debug
+		stock3：主程序目录
+		data ：分析结果的保存
+		mydata：一些声音数据
+
+
+核心二：一些公共类的编写：utils
+	
+
+核心三：历史的一些文件夹
+	models 是保存模型和模型参数的。MyNNet相关类创建的
+	NeuralNetwork：是用于测试神经网络或者transformer的。测试OK后，
+		例如测试拉普拉斯变换，手写神经网络，测试transformer等
+	
+stock2：使用transformer 对股市预测，后来升级到stock3
+stock：最先准备对股市进行预测的文件夹
+ipython：jupyter的一些算法测试
+pdata：准备放数据处理的文件夹
+fft：用于处理傅里叶变换的
+iframe_figures：应该是对plotly的web结果保存
+sympy：准备对sympy的测试
+algorithm：准备测试一些算法的文件夹
+plotly：对plotly的测试
+audio：对声音的处理
+media：对latex的结果保存

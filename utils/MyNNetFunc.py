@@ -83,22 +83,27 @@ def de_sincos(z,h):
     return z
 @register('mysin')
 def mysin(z):
-    h = np.column_stack((np.sin(z),np.cos(z) ))
+    h = np.sin(z)+z
     return h
 @register('de_mysin')
 def de_mysin(z,h):
-    t = h.shape[-1]//2
-    z = h[:,t:]
+    z = np.cos(z) + 1
     return z
 @register('mycos')
 def mycos(z):
-    h = np.column_stack((np.sin(z),np.cos(z) ))
+    h = np.cos(z)+z
     return h
 @register('de_mycos')
 def de_mycos(z,h):
-    t = h.shape[-1]//2
-    z = -h[:,:t]
+    z = 1 - np.sin(z)
     return z
+@register('mysqu')
+def mysqu(z):
+    h = np.square(z)
+    return h
+@register('de_mysqu')
+def de_mysqu(z,h):
+    return 2*z
 
 """============ 现代激活: SiLU ============
 f(x) = x · σ(x)
